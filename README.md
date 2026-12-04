@@ -31,15 +31,18 @@ A GitHub Action that resolves Xcode Swift Package Manager dependencies and repor
   uses: quver/xcode-packages-update@v3
   with:
     project_file: 'MyApp.xcodeproj'
-    html_report_path: 'artifacts/deps.html'
-    sbom_path: 'artifacts/sbom.json'
+    html_report_path: '${{ runner.temp }}/spm-report/deps.html'
+    sbom_path: '${{ runner.temp }}/spm-report/sbom.json'
 
 - name: Upload dependency report
-  if: always()
-  uses: actions/upload-artifact@v4
+  if: steps.resolution.outcome == 'success'
+  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
     name: spm-report
-    path: artifacts/
+    if-no-files-found: error
+    path: |
+      ${{ steps.resolution.outputs.html_report_path }}
+      ${{ steps.resolution.outputs.sbom_path }}
 ```
 
 ### With an Xcode workspace
@@ -51,19 +54,22 @@ A GitHub Action that resolves Xcode Swift Package Manager dependencies and repor
   with:
     workspace_file: 'MyApp.xcworkspace'
     scheme: 'MyApp'
-    html_report_path: 'artifacts/deps.html'
-    sbom_path: 'artifacts/sbom.json'
+    html_report_path: '${{ runner.temp }}/spm-report/deps.html'
+    sbom_path: '${{ runner.temp }}/spm-report/sbom.json'
 ```
 
 > **Note:** The scheme must be marked as shared in Xcode — _Product → Scheme → Manage Schemes → check "Shared"_.
 
 ### Open a pull request with updated `Package.resolved`
 
+Run this step in a dependency update job operating on a trusted branch. Give the job `contents: write` and `pull-requests: write` and set `add-paths` to the lockfile for the selected project or workspace.
+
 ```yaml
 - name: Open pull request
   if: steps.resolution.outputs.dependenciesChanged == 'true'
-  uses: peter-evans/create-pull-request@v7
+  uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
   with:
+    add-paths: 'MyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
     branch: deps/spm-updates
     commit-message: 'deps: update SPM packages'
     title: 'deps: update SPM packages'
@@ -76,63 +82,95 @@ A GitHub Action that resolves Xcode Swift Package Manager dependencies and repor
 jobs:
   spm-update:
     runs-on: macos-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Resolve and report dependencies
         id: spm
         uses: quver/xcode-packages-update@v3
         with:
           project_file: 'MyApp.xcodeproj'
-          html_report_path: 'artifacts/deps.html'
-          sbom_path: 'artifacts/sbom.json'
+          html_report_path: '${{ runner.temp }}/spm-report/deps.html'
+          sbom_path: '${{ runner.temp }}/spm-report/sbom.json'
 
       - name: Scan SBOM with Trivy
-        uses: aquasecurity/trivy-action@v0.30.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: sbom
-          input: 'artifacts/sbom.json'
+          scan-ref: ${{ steps.spm.outputs.sbom_path }}
           severity: CRITICAL,HIGH
           exit-code: '0'
           format: table
 
       - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.spm.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spm-report
-          path: artifacts/
-
-      - name: Open pull request
-        if: steps.spm.outputs.dependenciesChanged == 'true'
-        uses: peter-evans/create-pull-request@v7
-        with:
-          branch: deps/spm-updates
-          commit-message: 'deps: update SPM packages'
-          title: 'deps: update SPM packages'
-          body: ${{ steps.spm.outputs.summary }}
+          if-no-files-found: error
+          path: |
+            ${{ steps.spm.outputs.html_report_path }}
+            ${{ steps.spm.outputs.sbom_path }}
 ```
+
+## Migrate from v4 to v5.0.0
+
+After v5.0.0 is published, update the action reference from `quver/xcode-packages-update@v4` to `quver/xcode-packages-update@v5`.
+
+### Project and report paths
+
+- Keep the selected Xcode project or workspace, its lockfile, and referenced projects used for shared scheme discovery inside the checkout. Use regular files and directories for these paths.
+- Write HTML and SBOM reports inside the checkout or `RUNNER_TEMP`. Upload the exact paths returned by the action after the report step succeeds.
+- Treat `temporary_packages_dir_path` as a base path. The action creates and cleans up a separate directory with a unique suffix for each invocation.
+- Repair or regenerate an invalid historical `Package.resolved` with Xcode before upgrading. v5 stops before resolution if it cannot validate an existing lockfile.
+
+### Dependency changes and SBOM
+
+- Keep using `dependenciesChanged` to decide whether to open a dependency update PR. It also becomes `true` when the resolved repository, branch, or commit changes at the same release version.
+- Use `summary` as Markdown for the PR body. Its package names and versions are rendered as inline code, and long summaries include an omitted-changes count. If a script needs structured pin data, read `Package.resolved` directly.
+- List development-only packages in `development_packages` to keep them excluded in the SBOM. All other components default to `required`. Update SBOM readers to accept omitted `version` and `purl` fields. The resolved commit and branch are recorded separately when available.
+- The HTML graph works offline and shows inferred relationships from the selected projects and resolved checkouts. Automatic Development labels are limited to dependencies identified in test targets of those Xcode projects.
+
+```yaml
+- name: Resolve dependencies
+  id: resolution
+  uses: quver/xcode-packages-update@v5
+  with:
+    project_file: 'MyApp.xcodeproj'
+    html_report_path: '${{ runner.temp }}/spm-report/deps.html'
+    sbom_path: '${{ runner.temp }}/spm-report/sbom.json'
+    development_packages: |
+      swift-snapshot-testing
+```
+
+Maintainers of this repository should also follow the [Release and Codecov environment setup](CONTRIBUTING.md#releasing).
 
 ## Inputs
 
-| Input                         | Required                      | Default    | Description                                                                                                                  |
-| ----------------------------- | ----------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `project_file`                | Yes (if no `workspace_file`)  | —          | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                     |
-| `workspace_file`              | Yes (if no `project_file`)    | —          | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                     |
-| `scheme`                      | Yes (if `workspace_file` set) | —          | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                |
-| `temporary_packages_dir_path` | No                            | `.spm-tmp` | Temporary directory for cloned SPM sources.                                                                                  |
-| `html_report_path`            | No                            | —          | Path where the HTML dependency report will be written. Parent directories are created automatically.                         |
-| `sbom_path`                   | No                            | —          | Path where the CycloneDX 1.6 JSON SBOM will be written. Parent directories are created automatically.                        |
-| `development_packages`        | No                            | —          | Newline- or comma-separated list of package identities to treat as development-only. Overrides auto-detection when provided. |
+| Input                         | Required                      | Default    | Description                                                                                                                                  |
+| ----------------------------- | ----------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_file`                | Yes (if no `workspace_file`)  | —          | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                     |
+| `workspace_file`              | Yes (if no `project_file`)    | —          | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                     |
+| `scheme`                      | Yes (if `workspace_file` set) | —          | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                |
+| `temporary_packages_dir_path` | No                            | `.spm-tmp` | Base path inside the checkout for a fresh, per-run directory for cloned SwiftPM sources.                                                     |
+| `html_report_path`            | No                            | —          | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                       |
+| `sbom_path`                   | No                            | —          | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                |
+| `development_packages`        | No                            | —          | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions. |
+
+Project paths, lockfiles, shared schemes, and report destinations must use ordinary files or directories. Workspace scheme discovery covers referenced projects inside the checkout. The action creates report parent directories as needed.
 
 ## Outputs
 
-| Output                | Description                                                                            |
-| --------------------- | -------------------------------------------------------------------------------------- |
-| `dependenciesChanged` | `'true'` if any package was added, removed, or updated                                 |
-| `summary`             | Human-readable list of changes, suitable for a PR body                                 |
-| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided) |
-| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)     |
+| Output                | Description                                                                                     |
+| --------------------- | ----------------------------------------------------------------------------------------------- |
+| `dependenciesChanged` | `'true'` if any package was added, removed, or changed version, branch, revision, or repository |
+| `summary`             | Human-readable list of changes, suitable for a PR body                                          |
+| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)          |
+| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)              |
 
 ## HTML dependency report
 
@@ -145,50 +183,28 @@ When `html_report_path` is set, the action writes an HTML file with a full depen
 
 Rows are colour-coded: green for added, yellow for updated, red with strikethrough for removed.
 
-> **Note:** When the report includes a dependency graph, it loads [Mermaid](https://mermaid.js.org) from a CDN (`cdn.jsdelivr.net`) to render it — the report is not usable fully offline/air-gapped in that case. Only `http(s)` repository URLs are rendered as clickable links; any other scheme is shown as plain text.
+The dependency graph works offline. It shows inferred relationships from the selected project or workspace and the resolved checkouts. Some relationships may be unavailable. Report links use HTTP(S) addresses with credentials and sensitive URL fields removed.
 
 ## CycloneDX SBOM
 
 When `sbom_path` is set, the action writes a [CycloneDX 1.6](https://cyclonedx.org/specification/overview/) JSON SBOM. Each component includes:
 
 - `name` — package identity from `Package.resolved`
-- `version` — resolved version
-- `purl` — package URL in `pkg:swift/{host}/{owner}/{repo}@{version}` format
-- `scope` — `required` for app packages, `excluded` for development packages
-- `externalReferences` — VCS link to the source repository
+- `version` — released package version, when present
+- `purl` — Swift Package URL when the repository and version have a valid representation
+- `scope` — `required` by default, or `excluded` for explicitly configured development packages
+- `externalReferences` — VCS URL with authentication details removed
+- Resolved commit and branch metadata, when available
 
-The SBOM can be consumed by any CycloneDX-compatible tool, including [Trivy](https://trivy.dev/docs/latest/coverage/language/swift/), GitHub Dependency Review, and OWASP Dependency-Track.
+The SBOM inventories SwiftPM lockfile pins. It can be consumed by CycloneDX tools such as [Trivy](https://trivy.dev/docs/latest/coverage/language/swift/) and OWASP Dependency-Track.
 
 ## Dev package classification
 
-The action classifies every resolved package as either **App** or **Development**. Classification is fully automatic — no manual configuration required.
-
-### Automatic detection
-
-The action scans two sources:
-
-**`Package.swift` files** (all modules in the project):
-
-| Condition                                                                        | Classification |
-| -------------------------------------------------------------------------------- | -------------- |
-| Package referenced in `.testTarget(...)` dependencies                            | Development    |
-| Package referenced in `plugins: [.plugin(name:, package:)]` inside any target    | Development    |
-| Package referenced in `.target(...)`, `.executableTarget(...)`, or `.macro(...)` | App            |
-| Package appears in both an app target and a `.testTarget`                        | App wins       |
-
-**`project.pbxproj`** (Xcode-managed dependencies):
-
-| Condition                                                                                                       | Classification |
-| --------------------------------------------------------------------------------------------------------------- | -------------- |
-| Product linked only to targets whose name ends with `Tests`                                                     | Development    |
-| Package in project references but not linked to any non-test target (build-tool plugins, e.g. SwiftLintPlugins) | Development    |
-| Product linked to at least one non-test target                                                                  | App            |
-
-If a package is classified as App in either source, App wins.
+The HTML report can identify packages linked only to test targets in the selected Xcode projects. Classification in the HTML report is an estimate based on project metadata. The SBOM requires an explicit list for exclusions.
 
 ### Manual override
 
-Set `development_packages` to skip auto-detection entirely for that list:
+Set `development_packages` to choose which packages the report labels Development and which components the SBOM marks `excluded`:
 
 ```yaml
 - uses: quver/xcode-packages-update@v3
@@ -207,14 +223,14 @@ Identities are matched case-insensitively against the `identity` field in `Packa
 ## Example summary output
 
 ```
-- removed: old-package: 2.0.0
-- added:   swift-snapshot-testing: 1.18.9
-- updated: firebase: 11.12.0 → 11.13.0
+- removed: ` old-package `: ` 2.0.0 `
+- added:   ` swift-snapshot-testing `: ` 1.18.9 `
+- updated: ` firebase `: ` 11.12.0 ` → ` 11.13.0 `
 ```
 
 ## Reporting issues and feature requests
 
-Found a bug or have an idea for improvement? Please [open an issue](../../issues/new/choose). Include as much context as possible — Xcode version, `Package.resolved` snippet, and the full action log.
+Found a bug or have an idea for improvement? Please [open an issue](../../issues/new/choose). For a bug, include the Xcode and action versions and the smallest excerpt needed to explain the issue. Replace private package details, repository URLs and local paths, and remove credentials before posting.
 
 ## License
 

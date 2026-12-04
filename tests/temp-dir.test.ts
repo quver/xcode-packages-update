@@ -1,68 +1,60 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { resolveSafeTempDir } from '../src/temp-dir.js';
+import { createOwnedDirectory, removeOwnedDirectory } from '../src/temp-dir.js';
+import { readRegularText, writeReport } from '../src/safe-files.js';
 
 let root: string;
-let workspace: string;
 
 beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'xcode-packages-temp-'));
-    workspace = path.join(root, 'workspace');
-    fs.mkdirSync(workspace);
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xcode-files-test-')));
 });
 
-afterEach(() => {
-    fs.rmSync(root, { recursive: true, force: true });
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+test('creates an owned nested directory and leaves other directories alone', () => {
+    const first = createOwnedDirectory(root, 'build/checkouts');
+    const second = createOwnedDirectory(root, 'build/checkouts');
+    expect(first.directory).not.toBe(second.directory);
+    expect(path.dirname(first.directory)).toBe(path.join(root, 'build'));
+    removeOwnedDirectory(first);
+    expect(fs.existsSync(first.directory)).toBe(false);
+    expect(fs.existsSync(second.directory)).toBe(true);
 });
 
-describe('resolveSafeTempDir', () => {
-    test('accepts a nested path whose parents do not exist yet', () => {
-        expect(resolveSafeTempDir('build/checkouts', workspace)).toBe(
-            path.join(fs.realpathSync(workspace), 'build', 'checkouts')
-        );
-    });
+test('refuses symbolic links in any scratch component', () => {
+    fs.mkdirSync(path.join(root, 'build'));
+    fs.symlinkSync(path.join(root, 'build'), path.join(root, 'alias'));
+    expect(() => createOwnedDirectory(root, 'alias/checkouts')).toThrow('symbolic links');
+    expect(() => createOwnedDirectory(root, 'alias')).toThrow('symbolic links');
+    expect(() => createOwnedDirectory(root, '../elsewhere')).toThrow('permitted directory');
+    expect(fs.readdirSync(path.join(root, 'build'))).toEqual([]);
+});
 
-    test('rejects a path through a symlinked parent outside the workspace', () => {
-        const outside = path.join(root, 'outside');
-        fs.mkdirSync(path.join(outside, 'checkouts'), { recursive: true });
-        fs.symlinkSync(outside, path.join(workspace, 'build'));
+test('only removes a directory whose identity matches the one created', () => {
+    const scratch = createOwnedDirectory(root, 'scratch');
+    fs.renameSync(scratch.directory, path.join(root, 'original'));
+    fs.mkdirSync(scratch.directory);
+    expect(() => removeOwnedDirectory(scratch)).toThrow('no longer belongs');
+    expect(fs.existsSync(scratch.directory)).toBe(true);
+});
 
-        expect(() => resolveSafeTempDir('build/checkouts', workspace)).toThrow(
-            'must resolve to a subdirectory inside the workspace'
-        );
-        expect(fs.existsSync(path.join(outside, 'checkouts'))).toBe(true);
-    });
+test('reads ordinary text within a byte limit', () => {
+    const file = path.join(root, 'text');
+    fs.writeFileSync(file, 'abc');
+    expect(readRegularText(file, 3)).toBe('abc');
+    expect(() => readRegularText(file, 2)).toThrow('size limit');
+    fs.symlinkSync(file, path.join(root, 'linked'));
+    expect(() => readRegularText(path.join(root, 'linked'), 3)).toThrow();
+});
 
-    test('uses the real destination of a symlinked parent inside the workspace', () => {
-        const build = path.join(workspace, 'build');
-        fs.mkdirSync(build);
-        fs.symlinkSync(build, path.join(workspace, 'alias'));
-
-        expect(resolveSafeTempDir('alias/checkouts', workspace)).toBe(path.join(fs.realpathSync(build), 'checkouts'));
-    });
-
-    test('unlinks a leaf symlink without deleting its target', () => {
-        const outside = path.join(root, 'outside');
-        fs.mkdirSync(outside);
-        fs.symlinkSync(outside, path.join(workspace, '.spm-tmp'));
-
-        fs.rmSync(resolveSafeTempDir('.spm-tmp', workspace), { recursive: true, force: true });
-
-        expect(fs.existsSync(outside)).toBe(true);
-        expect(fs.existsSync(path.join(workspace, '.spm-tmp'))).toBe(false);
-    });
-
-    test('rejects lexical paths outside the workspace', () => {
-        expect(() => resolveSafeTempDir('..', workspace)).toThrow(
-            'must resolve to a subdirectory inside the workspace'
-        );
-    });
-
-    test('propagates errors other than a missing path before deletion', () => {
-        fs.writeFileSync(path.join(workspace, 'file'), 'not a directory');
-
-        expect(() => resolveSafeTempDir('file/checkouts', workspace)).toThrow(/ENOTDIR/);
-    });
+test('atomically replaces a regular report without modifying other hard links', () => {
+    const previous = path.join(root, 'previous');
+    const report = path.join(root, 'report');
+    fs.writeFileSync(previous, 'previous');
+    fs.linkSync(previous, report);
+    writeReport(root, report, 'generated');
+    expect(fs.readFileSync(report, 'utf8')).toBe('generated');
+    expect(fs.readFileSync(previous, 'utf8')).toBe('previous');
 });

@@ -1,802 +1,309 @@
-import { vi, beforeEach, describe, test, expect } from 'vitest';
-import type { run as RunFn } from '../src/main.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { run } from '../src/main.js';
+import { run as post } from '../src/post.js';
+import type { ExecOptions } from '@actions/exec';
 
-let mockGetInput: ReturnType<typeof vi.fn>;
-let mockSaveState: ReturnType<typeof vi.fn>;
-let mockSetOutput: ReturnType<typeof vi.fn>;
-let mockInfo: ReturnType<typeof vi.fn>;
-let mockWarning: ReturnType<typeof vi.fn>;
-let mockSetFailed: ReturnType<typeof vi.fn>;
-let mockExec: ReturnType<typeof vi.fn>;
-let mockGetExecOutput: ReturnType<typeof vi.fn>;
-let mockRmSync: ReturnType<typeof vi.fn>;
-let mockRenameSync: ReturnType<typeof vi.fn>;
-let mockMkdirSync: ReturnType<typeof vi.fn>;
-let mockExistsSync: ReturnType<typeof vi.fn>;
-let mockReadFileSync: ReturnType<typeof vi.fn>;
-let mockToVersionMap: ReturnType<typeof vi.fn>;
-let mockGetPackagesWithInfo: ReturnType<typeof vi.fn>;
-let mockComparePackages: ReturnType<typeof vi.fn>;
-let mockGenerateHtmlReport: ReturnType<typeof vi.fn>;
-let mockGenerateSbom: ReturnType<typeof vi.fn>;
-let mockDetectDevPackages: ReturnType<typeof vi.fn>;
-let mockGetLatestVersions: ReturnType<typeof vi.fn>;
-let mockBuildDependencyGraph: ReturnType<typeof vi.fn>;
-let mockScanProject: ReturnType<typeof vi.fn>;
-let mockWriteFileSync: ReturnType<typeof vi.fn>;
-let mockResolveSafeTempDir: ReturnType<typeof vi.fn>;
+const { mockExec, mockLatest, mockInfo, mockWarning, inputs, outputs, state } = vi.hoisted(() => ({
+    mockExec: vi.fn(),
+    mockLatest: vi.fn(),
+    mockInfo: vi.fn(),
+    mockWarning: vi.fn(),
+    inputs: new Map<string, string>(),
+    outputs: new Map<string, string>(),
+    state: new Map<string, string>()
+}));
 
-beforeEach(() => {
-    mockGetInput = vi.fn();
-    mockSaveState = vi.fn();
-    mockSetOutput = vi.fn();
-    mockInfo = vi.fn();
-    mockWarning = vi.fn();
-    mockSetFailed = vi.fn();
-    mockExec = vi.fn().mockResolvedValue(0);
-    mockGetExecOutput = vi.fn().mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
-    mockRmSync = vi.fn();
-    mockRenameSync = vi.fn();
-    mockMkdirSync = vi.fn();
-    mockExistsSync = vi.fn().mockReturnValue(true);
-    mockReadFileSync = vi.fn().mockReturnValue('');
-    mockToVersionMap = vi.fn().mockReturnValue(new Map());
-    mockGetPackagesWithInfo = vi.fn().mockReturnValue(new Map());
-    mockComparePackages = vi.fn().mockReturnValue({ removed: [], added: [], updated: [] });
-    mockGenerateHtmlReport = vi.fn().mockReturnValue('<html></html>');
-    mockGenerateSbom = vi.fn().mockReturnValue('{}');
-    mockDetectDevPackages = vi.fn().mockReturnValue(new Set());
-    mockGetLatestVersions = vi.fn().mockResolvedValue(new Map());
-    mockBuildDependencyGraph = vi.fn().mockReturnValue('');
-    mockScanProject = vi.fn().mockReturnValue({ manifests: [], xcodeDevRefs: new Set(), xcodeAppRefs: new Set() });
-    mockWriteFileSync = vi.fn();
-    mockResolveSafeTempDir = vi.fn((tempDir: string) => tempDir);
-    vi.resetModules();
+vi.mock('@actions/core', () => ({
+    getInput: (name: string) => inputs.get(name) ?? '',
+    getState: (name: string) => state.get(name) ?? '',
+    saveState: (name: string, value: string) => state.set(name, value),
+    setOutput: (name: string, value: string) => outputs.set(name, value),
+    info: mockInfo,
+    warning: mockWarning
+}));
+vi.mock('@actions/exec', () => ({ exec: mockExec }));
+vi.mock('../src/report-git.js', () => ({ getLatestVersions: mockLatest }));
 
-    vi.doMock('@actions/core', () => ({
-        getInput: mockGetInput,
-        saveState: mockSaveState,
-        setOutput: mockSetOutput,
-        info: mockInfo,
-        warning: mockWarning,
-        setFailed: mockSetFailed
-    }));
+let temporary: string;
+let checkout: string;
+let runner: string;
+let project: string;
+let lockfile: string;
 
-    vi.doMock('@actions/exec', () => ({
-        exec: mockExec,
-        getExecOutput: mockGetExecOutput
-    }));
-
-    vi.doMock('fs', () => ({
-        default: {
-            rmSync: mockRmSync,
-            renameSync: mockRenameSync,
-            mkdirSync: mockMkdirSync,
-            existsSync: mockExistsSync,
-            readFileSync: mockReadFileSync,
-            writeFileSync: mockWriteFileSync
-        }
-    }));
-
-    vi.doMock('../src/packages.js', () => ({
-        getPackagesWithInfo: mockGetPackagesWithInfo,
-        toVersionMap: mockToVersionMap,
-        comparePackages: mockComparePackages,
-        generateHtmlReport: mockGenerateHtmlReport,
-        generateSbom: mockGenerateSbom,
-        detectDevPackages: mockDetectDevPackages,
-        getLatestVersions: mockGetLatestVersions,
-        buildDependencyGraph: mockBuildDependencyGraph,
-        scanProject: mockScanProject
-    }));
-
-    vi.doMock('../src/temp-dir.js', () => ({ resolveSafeTempDir: mockResolveSafeTempDir }));
-
-    mockGetInput.mockImplementation((name: string) => {
-        if (name === 'project_file') return 'MyApp.xcodeproj';
-        if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-        return '';
-    });
-});
-
-async function loadRun(): Promise<typeof RunFn> {
-    const { run } = await import('../src/main.js');
-    return run;
+function write(file: string, content: string): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
 }
 
-describe('main', () => {
-    test('cleans up tempDir at the start', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockRmSync).toHaveBeenCalledWith('.spm-tmp', { recursive: true, force: true });
+function resolved(version: string, revision = 'a'.repeat(40)): string {
+    return JSON.stringify({
+        version: 3,
+        pins: [
+            {
+                identity: 'example',
+                kind: 'remoteSourceControl',
+                location: 'https://example.test/owner/example.git',
+                state: { version, revision }
+            }
+        ]
     });
+}
 
-    test('cleans up tempDir and currentPackage after resolve', async () => {
-        const run = await loadRun();
-        await run();
-
-        // tempDir cleaned at start (1st call) and after resolve (2nd call)
-        expect(mockRmSync).toHaveBeenCalledTimes(3);
-        expect(mockRmSync).toHaveBeenNthCalledWith(2, '.spm-tmp', { recursive: true, force: true });
-        expect(mockRmSync).toHaveBeenNthCalledWith(3, expect.stringContaining('CurrentPackage.resolved'), {
-            force: true
-        });
+beforeEach(() => {
+    inputs.clear();
+    outputs.clear();
+    state.clear();
+    vi.resetAllMocks();
+    temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xcode-action-test-')));
+    checkout = path.join(temporary, 'checkout');
+    runner = path.join(temporary, 'runner');
+    fs.mkdirSync(runner);
+    vi.spyOn(process, 'cwd').mockReturnValue(checkout);
+    vi.stubEnv('RUNNER_TEMP', runner);
+    project = path.join(checkout, 'MyApp.xcodeproj');
+    lockfile = path.join(project, 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
+    write(lockfile, resolved('1.0.0'));
+    inputs.set('project_file', 'MyApp.xcodeproj');
+    mockExec.mockImplementation(async () => {
+        expect(fs.existsSync(lockfile)).toBe(false);
+        write(lockfile, resolved('1.0.0'));
+        return 0;
     });
+    mockLatest.mockResolvedValue(new Map());
+});
 
-    test('saves state for temp_dir and current_package', async () => {
-        const run = await loadRun();
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(temporary, { recursive: true, force: true });
+});
+
+describe('dependency resolution', () => {
+    test('resolves a project with an isolated clone directory and no changes', async () => {
+        const originalScratch = path.join(checkout, '.spm-tmp', 'keep');
+        write(originalScratch, 'existing file');
         await run();
 
-        expect(mockSaveState).toHaveBeenCalledWith('temp_dir', '.spm-tmp');
-        expect(mockSaveState).toHaveBeenCalledWith(
-            'current_package',
-            expect.stringContaining('CurrentPackage.resolved')
+        expect(mockExec).toHaveBeenCalledWith(
+            'xcodebuild',
+            [
+                '-project',
+                project,
+                '-resolvePackageDependencies',
+                '-disablePackageRepositoryCache',
+                '-clonedSourcePackagesDirPath',
+                expect.stringContaining(path.join(checkout, '.spm-tmp-'))
+            ],
+            expect.objectContaining({ silent: true })
         );
+        expect(outputs.get('dependenciesChanged')).toBe('false');
+        expect(outputs.get('summary')).toBe('');
+        expect(fs.readFileSync(originalScratch, 'utf8')).toBe('existing file');
+        expect(fs.readdirSync(runner)).toEqual([]);
+        expect(fs.existsSync(mockExec.mock.calls[0][1].at(-1))).toBe(false);
+        await post();
     });
 
-    test('moves Package.resolved to currentPackage', async () => {
-        const run = await loadRun();
+    test('reports the first resolved package without a baseline', async () => {
+        fs.unlinkSync(lockfile);
         await run();
-
-        expect(mockRenameSync).toHaveBeenCalledWith(
-            'MyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-            expect.stringContaining('CurrentPackage.resolved')
-        );
+        expect(outputs.get('dependenciesChanged')).toBe('true');
+        expect(outputs.get('summary')).toBe('- added:   ` example `: ` 1.0.0 `');
+        expect(state.has('snapshot_directory')).toBe(false);
     });
 
-    test('saves state for package_resolved_path', async () => {
-        const run = await loadRun();
+    test('reports a new revision at the same displayed version', async () => {
+        mockExec.mockImplementation(async () => write(lockfile, resolved('1.0.0', 'b'.repeat(40))));
         await run();
-
-        expect(mockSaveState).toHaveBeenCalledWith(
-            'package_resolved_path',
-            'MyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
-        );
+        expect(outputs.get('dependenciesChanged')).toBe('true');
+        expect(outputs.get('summary')).toContain('repository or revision changed');
     });
 
-    test('does not move Package.resolved when it does not exist yet (first-ever resolve)', async () => {
-        mockExistsSync.mockReturnValue(false);
-
-        const run = await loadRun();
+    test('distinguishes additions and removals and renders field values literally', async () => {
+        const replacement = resolved('2.0.0').replace('"identity":"example"', '"identity":"docs `preview`"');
+        mockExec.mockImplementation(async () => write(lockfile, replacement));
         await run();
-
-        expect(mockRenameSync).not.toHaveBeenCalled();
-    });
-
-    test('parses each Package.resolved exactly once', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockGetPackagesWithInfo).toHaveBeenCalledTimes(2);
-        expect(mockGetPackagesWithInfo).toHaveBeenCalledWith(expect.stringContaining('CurrentPackage.resolved'));
-        expect(mockGetPackagesWithInfo).toHaveBeenCalledWith(
-            'MyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
-        );
-    });
-
-    test('creates tempDir before xcodebuild', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockMkdirSync).toHaveBeenCalledWith('.spm-tmp', { recursive: true });
-    });
-
-    test('runs xcodebuild with correct arguments for project', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockExec).toHaveBeenCalledWith('xcodebuild', [
-            '-project',
-            'MyApp.xcodeproj',
-            '-resolvePackageDependencies',
-            '-disablePackageRepositoryCache',
-            '-clonedSourcePackagesDirPath',
-            '.spm-tmp'
+        expect(outputs.get('dependenciesChanged')).toBe('true');
+        expect(outputs.get('summary')?.split('\n')).toEqual([
+            '- removed: ` example `: ` 1.0.0 `',
+            '- added:   `` docs `preview` ``: ` 2.0.0 `'
         ]);
     });
 
-    test('no changes → dependenciesChanged false, empty summary', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockSetOutput).toHaveBeenCalledWith('dependenciesChanged', 'false');
-        expect(mockSetOutput).toHaveBeenCalledWith('summary', '');
-    });
-
-    test('removed package → dependenciesChanged true, summary contains removed', async () => {
-        const before = new Map([['firebase', '11.0.0']]);
-        const after = new Map<string, string>();
-        mockToVersionMap.mockReturnValueOnce(before).mockReturnValueOnce(after);
-        mockComparePackages.mockReturnValue({ removed: ['firebase'], added: [], updated: [] });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockSetOutput).toHaveBeenCalledWith('dependenciesChanged', 'true');
-        expect(mockSetOutput).toHaveBeenCalledWith('summary', '- removed: firebase: 11.0.0');
-    });
-
-    test('added package → dependenciesChanged true, summary contains added', async () => {
-        const before = new Map<string, string>();
-        const after = new Map([['jwt', '3.0.0']]);
-        mockToVersionMap.mockReturnValueOnce(before).mockReturnValueOnce(after);
-        mockComparePackages.mockReturnValue({ removed: [], added: ['jwt'], updated: [] });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockSetOutput).toHaveBeenCalledWith('dependenciesChanged', 'true');
-        expect(mockSetOutput).toHaveBeenCalledWith('summary', '- added:   jwt: 3.0.0');
-    });
-
-    test('updated package → dependenciesChanged true, summary contains updated', async () => {
-        const before = new Map([['firebase', '11.0.0']]);
-        const after = new Map([['firebase', '11.1.0']]);
-        mockToVersionMap.mockReturnValueOnce(before).mockReturnValueOnce(after);
-        mockComparePackages.mockReturnValue({ removed: [], added: [], updated: ['firebase'] });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockSetOutput).toHaveBeenCalledWith('dependenciesChanged', 'true');
-        expect(mockSetOutput).toHaveBeenCalledWith('summary', '- updated: firebase: 11.0.0 → 11.1.0');
-    });
-
-    test('multiple changes → summary contains all lines', async () => {
-        const before = new Map([
-            ['firebase', '11.0.0'],
-            ['jwt', '3.0.0']
-        ]);
-        const after = new Map([
-            ['firebase', '11.1.0'],
-            ['new-pkg', '1.0.0']
-        ]);
-        mockToVersionMap.mockReturnValueOnce(before).mockReturnValueOnce(after);
-        mockComparePackages.mockReturnValue({ removed: ['jwt'], added: ['new-pkg'], updated: ['firebase'] });
-
-        const run = await loadRun();
-        await run();
-
-        const summary = (mockSetOutput.mock.calls.find((c) => c[0] === 'summary') ?? [])[1] as string;
-        expect(summary).toContain('- removed: jwt: 3.0.0');
-        expect(summary).toContain('- added:   new-pkg: 1.0.0');
-        expect(summary).toContain('- updated: firebase: 11.0.0 → 11.1.0');
-    });
-
-    test('xcodebuild failure → throws', async () => {
-        mockExec.mockRejectedValue(new Error('xcodebuild failed'));
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('xcodebuild failed');
-    });
-
-    test('temporary_packages_dir_path resolving outside the workspace → throws before deleting anything', async () => {
-        mockResolveSafeTempDir.mockImplementation(() => {
-            throw new Error('temporary_packages_dir_path must resolve to a subdirectory inside the workspace');
+    test('retains the change flag when the summary reaches its output budget', async () => {
+        mockExec.mockImplementation(async () => {
+            const pins = Array.from({ length: 24 }, (_, i) => ({
+                identity: `package-${i}`,
+                state: { branch: 'a'.repeat(4096), revision: 'b'.repeat(40) }
+            }));
+            write(lockfile, JSON.stringify({ version: 3, pins }));
         });
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '..';
-            return '';
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('must resolve to a subdirectory inside the workspace');
-        expect(mockRmSync).not.toHaveBeenCalled();
+        await run();
+        expect(outputs.get('dependenciesChanged')).toBe('true');
+        const summary = outputs.get('summary') ?? '';
+        expect(Buffer.byteLength(summary)).toBeLessThan(66_000);
+        expect(summary).toContain('more package changes');
     });
 
-    test('revalidates the temporary path before final cleanup', async () => {
-        const run = await loadRun();
-        await run();
+    test('retains the original when historical metadata is invalid', async () => {
+        write(lockfile, 'invalid lockfile');
+        await expect(run()).rejects.toThrow();
+        expect(mockExec).not.toHaveBeenCalled();
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe('invalid lockfile');
+    });
 
-        expect(mockResolveSafeTempDir).toHaveBeenCalledTimes(2);
-        expect(mockResolveSafeTempDir).toHaveBeenNthCalledWith(2, '.spm-tmp');
+    test('a failed resolve restores only its own snapshot after a second action runs', async () => {
+        mockExec.mockRejectedValueOnce(new Error('Xcode failed'));
+        await expect(run()).rejects.toThrow('Xcode failed');
+        const firstState = new Map(state);
+        expect(fs.existsSync(lockfile)).toBe(false);
+
+        const secondProject = path.join(checkout, 'Second.xcodeproj');
+        const second = path.join(secondProject, 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
+        write(second, resolved('2.0.0'));
+        inputs.set('project_file', secondProject);
+        state.clear();
+        mockExec.mockImplementationOnce(async () => write(second, resolved('3.0.0')));
+        await run();
+        expect(state.get('snapshot_directory')).not.toBe(firstState.get('snapshot_directory'));
+
+        state.clear();
+        for (const [name, value] of firstState) state.set(name, value);
+        await post();
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe(resolved('1.0.0'));
+        expect(fs.readFileSync(second, 'utf8')).toBe(resolved('3.0.0'));
+        expect(fs.readdirSync(runner)).toEqual([]);
+    });
+
+    test('rejects a linked lockfile and leaves its target intact', async () => {
+        const elsewhere = path.join(temporary, 'external.resolved');
+        write(elsewhere, resolved('1.1.0'));
+        fs.unlinkSync(lockfile);
+        fs.symlinkSync(elsewhere, lockfile);
+        await expect(run()).rejects.toThrow('symbolic links');
+        expect(mockExec).not.toHaveBeenCalled();
+        expect(fs.readFileSync(elsewhere, 'utf8')).toBe(resolved('1.1.0'));
+    });
+
+    test('prefixes tool logs and displays control characters as text', async () => {
+        mockExec.mockImplementation(async (_command: string, _args: string[], options: ExecOptions) => {
+            options.listeners?.stdout?.(Buffer.from('Resolve\r'));
+            options.listeners?.stdout?.(Buffer.from('Packages\n'));
+            options.listeners?.stderr?.(Buffer.from('Diagnostic'));
+            write(lockfile, resolved('1.0.0'));
+        });
+        await run();
+        expect(mockInfo).toHaveBeenCalledWith('[xcodebuild] Resolve\\u{d}Packages');
+        expect(mockInfo).toHaveBeenCalledWith('[xcodebuild] Diagnostic');
     });
 });
 
 describe('input validation', () => {
-    test('neither project_file nor workspace_file → throws', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('Either project_file or workspace_file must be provided.');
+    test('requires exactly one project or workspace', async () => {
+        inputs.delete('project_file');
+        await expect(run()).rejects.toThrow('must be provided');
+        inputs.set('project_file', project);
+        inputs.set('workspace_file', 'App.xcworkspace');
+        await expect(run()).rejects.toThrow('not both');
     });
 
-    test('both project_file and workspace_file → throws', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'workspace_file') return 'MyApp.xcworkspace';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('Only one of project_file or workspace_file can be provided, not both.');
-    });
-
-    test('workspace_file without scheme → throws with helpful message', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'MyApp.xcworkspace';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('scheme is required when using workspace_file.');
-    });
-
-    test('scheme without workspace_file → warns and proceeds with project', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'scheme') return 'MyScheme';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-
-        const run = await loadRun();
+    test('ignores a scheme for project mode', async () => {
+        inputs.set('scheme', 'App scheme');
         await run();
-
-        expect(mockWarning).toHaveBeenCalledWith(
-            'scheme input is ignored when project_file is used without workspace_file.'
-        );
-        expect(mockExec).toHaveBeenCalledWith('xcodebuild', expect.arrayContaining(['-project', 'MyApp.xcodeproj']));
+        expect(mockWarning).toHaveBeenCalledWith(expect.stringContaining('ignored'));
     });
 
-    test('workspace_file with scheme not found → throws with shared scheme hint', async () => {
-        mockExistsSync.mockReturnValue(false);
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'MyApp.xcworkspace';
-            if (name === 'scheme') return 'MyScheme';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow(
-            'Scheme "MyScheme" was not found in "MyApp.xcworkspace" or any referenced project.'
+    test('validates workspace metadata and resolves a scheme from a nested referenced project', async () => {
+        const workspace = path.join(checkout, 'App.xcworkspace');
+        const workspaceLock = path.join(workspace, 'xcshareddata', 'swiftpm', 'Package.resolved');
+        write(workspaceLock, resolved('1.0.0'));
+        write(
+            path.join(workspace, 'contents.xcworkspacedata'),
+            '<Workspace><Group location="container:Modules"><FileRef location="group:App.xcodeproj"/></Group></Workspace>'
         );
-        await expect(run()).rejects.toThrow('marked as shared in Xcode');
-    });
-
-    test('workspace_file with scheme not in workspace nor referenced projects → throws', async () => {
-        // contents.xcworkspacedata exists, project is referenced, but scheme not found in project either
-        mockExistsSync.mockImplementation((p: string) => {
-            if (p.endsWith('contents.xcworkspacedata')) return true;
-            return false;
-        });
-        mockReadFileSync.mockReturnValue('<FileRef location = "container:MyApp.xcodeproj"></FileRef>');
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'MyApp.xcworkspace';
-            if (name === 'scheme') return 'MyScheme';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow(
-            'Scheme "MyScheme" was not found in "MyApp.xcworkspace" or any referenced project.'
+        write(
+            path.join(checkout, 'Modules', 'App.xcodeproj', 'xcshareddata', 'xcschemes', 'Shared scheme.xcscheme'),
+            ''
         );
-    });
-
-    test('workspace_file with scheme in referenced project → finds scheme and proceeds', async () => {
-        // workspace-level scheme not found, but contents.xcworkspacedata exists and references a project with the scheme
-        mockExistsSync.mockImplementation((p: string) => {
-            if (p.endsWith('MyApp.xcworkspace/xcshareddata/xcschemes/MyScheme.xcscheme')) return false;
-            if (p.endsWith('contents.xcworkspacedata')) return true;
-            if (p.endsWith('MyApp.xcodeproj/xcshareddata/xcschemes/MyScheme.xcscheme')) return true;
-            return true; // allow other fs.existsSync calls (e.g. nothing else expected)
-        });
-        mockReadFileSync.mockReturnValue('<FileRef location = "container:MyApp.xcodeproj"></FileRef>');
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'MyApp.xcworkspace';
-            if (name === 'scheme') return 'MyScheme';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
+        inputs.delete('project_file');
+        inputs.set('workspace_file', workspace);
+        await expect(run()).rejects.toThrow('scheme is required');
+        inputs.set('scheme', 'Missing');
+        await expect(run()).rejects.toThrow('shared in Xcode');
+        inputs.set('scheme', 'Shared scheme');
+        mockExec.mockImplementation(async (_command: string, args: string[]) => {
+            expect(args.slice(0, 4)).toEqual(['-workspace', workspace, '-scheme', 'Shared scheme']);
+            expect(fs.existsSync(workspaceLock)).toBe(false);
+            write(workspaceLock, resolved('1.1.0'));
         });
 
-        const run = await loadRun();
         await run();
-
-        expect(mockExec).toHaveBeenCalledWith(
-            'xcodebuild',
-            expect.arrayContaining(['-workspace', 'MyApp.xcworkspace'])
-        );
+        expect(outputs.get('summary')).toContain('1.1.0');
     });
 
-    test('workspace_file with scheme in a group:-referenced project (e.g. CocoaPods) → finds scheme and proceeds', async () => {
-        mockExistsSync.mockImplementation((p: string) => {
-            if (p.endsWith('MyApp.xcworkspace/xcshareddata/xcschemes/MyScheme.xcscheme')) return false;
-            if (p.endsWith('contents.xcworkspacedata')) return true;
-            if (p.endsWith('MyApp.xcodeproj/xcshareddata/xcschemes/MyScheme.xcscheme')) return true;
-            return true;
-        });
-        mockReadFileSync.mockReturnValue('<FileRef location = "group:MyApp.xcodeproj"></FileRef>');
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'MyApp.xcworkspace';
-            if (name === 'scheme') return 'MyScheme';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockExec).toHaveBeenCalledWith(
-            'xcodebuild',
-            expect.arrayContaining(['-workspace', 'MyApp.xcworkspace'])
-        );
+    test('rejects scheme path separators and linked workspace metadata before running Xcode', async () => {
+        const workspace = path.join(checkout, 'App.xcworkspace');
+        const metadata = path.join(workspace, 'contents.xcworkspacedata');
+        fs.mkdirSync(workspace);
+        const ordinaryFile = path.join(checkout, 'workspace.xml');
+        write(ordinaryFile, '<Workspace/>');
+        fs.symlinkSync(ordinaryFile, metadata);
+        inputs.delete('project_file');
+        inputs.set('workspace_file', workspace);
+        inputs.set('scheme', 'dir/name');
+        await expect(run()).rejects.toThrow('scheme must be a name');
+        inputs.set('scheme', 'App');
+        await expect(run()).rejects.toThrow('symbolic links');
+        expect(mockExec).not.toHaveBeenCalled();
     });
 });
 
-describe('workspace support', () => {
-    beforeEach(() => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'MyApp.xcworkspace';
-            if (name === 'scheme') return 'MyApp';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            return '';
-        });
-    });
-
-    test('runs xcodebuild with -workspace and -scheme', async () => {
-        const run = await loadRun();
+describe('report publication', () => {
+    test('writes both reports and publishes the original configured paths', async () => {
+        const sbom = path.join(runner, 'artifacts', 'sbom.json');
+        inputs.set('html_report_path', 'artifacts/deps.html');
+        inputs.set('sbom_path', sbom);
+        inputs.set('development_packages', 'ExAmPlE');
         await run();
 
-        expect(mockExec).toHaveBeenCalledWith('xcodebuild', [
-            '-workspace',
-            'MyApp.xcworkspace',
-            '-scheme',
-            'MyApp',
-            '-resolvePackageDependencies',
-            '-disablePackageRepositoryCache',
-            '-clonedSourcePackagesDirPath',
-            '.spm-tmp'
-        ]);
+        expect(outputs.get('html_report_path')).toBe('artifacts/deps.html');
+        expect(outputs.get('sbom_path')).toBe(sbom);
+        expect(fs.readFileSync(path.join(checkout, 'artifacts', 'deps.html'), 'utf8')).toContain('Development');
+        expect(JSON.parse(fs.readFileSync(sbom, 'utf8')).components[0].scope).toBe('excluded');
     });
 
-    test('uses workspace Package.resolved path', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockRenameSync).toHaveBeenCalledWith(
-            'MyApp.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-            expect.stringContaining('CurrentPackage.resolved')
-        );
-    });
-
-    test('validates scheme exists as shared scheme', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockExistsSync).toHaveBeenCalledWith('MyApp.xcworkspace/xcshareddata/xcschemes/MyApp.xcscheme');
-    });
-});
-
-describe('html report generation', () => {
-    test('writes html report when html_report_path is set', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'reports/deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockGenerateHtmlReport).toHaveBeenCalled();
-        expect(mockWriteFileSync).toHaveBeenCalledWith(expect.stringContaining('deps.html'), '<html></html>', 'utf8');
-        expect(mockSetOutput).toHaveBeenCalledWith('html_report_path', 'reports/deps.html');
-    });
-
-    test('skips html report when html_report_path not set', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockGenerateHtmlReport).not.toHaveBeenCalled();
-        expect(mockSetOutput).not.toHaveBeenCalledWith('html_report_path', expect.anything());
-    });
-
-    test('passes latest available versions to generateHtmlReport', async () => {
-        const latest = new Map([['firebase', '12.5.0']]);
-        mockGetLatestVersions.mockResolvedValue(latest);
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'reports/deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockGetLatestVersions).toHaveBeenCalled();
-        expect(mockGenerateHtmlReport.mock.calls[0][4]).toBe(latest);
-    });
-
-    test('uses an empty beforeInfo map when there is no existing Package.resolved (first-ever resolve)', async () => {
-        mockExistsSync.mockReturnValue(false);
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'reports/deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockGetPackagesWithInfo).toHaveBeenCalledTimes(1);
-        expect(mockGenerateHtmlReport.mock.calls[0][0]).toEqual(new Map());
-    });
-
-    test('does not fetch latest versions when html_report_path not set', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockGetLatestVersions).not.toHaveBeenCalled();
-    });
-
-    test('builds the dependency graph and passes it to generateHtmlReport', async () => {
-        mockBuildDependencyGraph.mockReturnValue('flowchart TD\n  n0["firebase"]');
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'reports/deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockBuildDependencyGraph).toHaveBeenCalledWith(
-            expect.any(Map),
-            mockScanProject.mock.results[0].value,
-            expect.stringContaining('checkouts')
-        );
-        expect(mockGenerateHtmlReport.mock.calls[0][5]).toBe('flowchart TD\n  n0["firebase"]');
-    });
-
-    test('does not build the dependency graph when html_report_path not set', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockBuildDependencyGraph).not.toHaveBeenCalled();
-    });
-
-    test('runGit closure fetches tags through exec.getExecOutput', async () => {
-        mockGetLatestVersions.mockImplementation(async (_afterInfo, runGit) => {
-            await runGit('git', ['ls-remote', '--tags', '--refs', '--', 'https://example.com/repo']);
+    test('optional HTML work starts after the SBOM is safely published', async () => {
+        const sbom = path.join(runner, 'sbom.json');
+        inputs.set('sbom_path', sbom);
+        inputs.set('html_report_path', 'artifacts/deps.html');
+        mockLatest.mockImplementationOnce(async () => {
+            expect(fs.existsSync(sbom)).toBe(true);
             return new Map();
         });
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'reports/deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
         await run();
-
-        expect(mockGetExecOutput).toHaveBeenCalledWith(
-            'git',
-            ['ls-remote', '--tags', '--refs', '--', 'https://example.com/repo'],
-            { silent: true, env: expect.objectContaining({ GIT_TERMINAL_PROMPT: '0' }) }
-        );
+        expect(JSON.parse(fs.readFileSync(sbom, 'utf8')).components[0].scope).toBe('required');
     });
 
-    test('passes development packages set to generateHtmlReport', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            if (name === 'development_packages') return 'swiftlintplugins,swift-snapshot-testing';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        const devArg = mockGenerateHtmlReport.mock.calls[0][3] as Set<string>;
-        expect(devArg).toBeInstanceOf(Set);
-        expect(devArg.has('swiftlintplugins')).toBe(true);
-        expect(devArg.has('swift-snapshot-testing')).toBe(true);
+    test('refuses to write through a linked report directory', async () => {
+        fs.symlinkSync(runner, path.join(checkout, 'artifacts'));
+        inputs.set('html_report_path', 'artifacts/deps.html');
+        await expect(run()).rejects.toThrow('symbolic links');
+        expect(fs.readdirSync(runner)).toEqual([]);
+        expect(outputs.has('html_report_path')).toBe(false);
     });
 
-    test('matches development_packages case-insensitively against Package.resolved identities', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            if (name === 'development_packages') return 'PactSwift, SwiftLintPlugins';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        const devArg = mockGenerateHtmlReport.mock.calls[0][3] as Set<string>;
-        expect(devArg.has('pactswift')).toBe(true);
-        expect(devArg.has('swiftlintplugins')).toBe(true);
-    });
-});
-
-describe('sbom generation', () => {
-    test('writes sbom when sbom_path is set', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'sbom_path') return 'reports/sbom.json';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockGenerateSbom).toHaveBeenCalled();
-        expect(mockWriteFileSync).toHaveBeenCalledWith(expect.stringContaining('sbom.json'), '{}', 'utf8');
-        expect(mockSetOutput).toHaveBeenCalledWith('sbom_path', 'reports/sbom.json');
-    });
-
-    test('skips sbom when sbom_path not set', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockGenerateSbom).not.toHaveBeenCalled();
-        expect(mockSetOutput).not.toHaveBeenCalledWith('sbom_path', expect.anything());
-    });
-
-    test('passes development packages set to generateSbom', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'sbom_path') return 'sbom.json';
-            if (name === 'development_packages') return 'swiftlintplugins\nswift-snapshot-testing';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        const devArg = mockGenerateSbom.mock.calls[0][1] as Set<string>;
-        expect(devArg).toBeInstanceOf(Set);
-        expect(devArg.has('swiftlintplugins')).toBe(true);
-        expect(devArg.has('swift-snapshot-testing')).toBe(true);
-    });
-});
-
-describe('dev package auto-detection', () => {
-    test('calls detectDevPackages when development_packages input is empty', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockDetectDevPackages).toHaveBeenCalled();
-    });
-
-    test('does not call detectDevPackages when development_packages input is provided', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            if (name === 'development_packages') return 'pactswift,swiftlintplugins';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockDetectDevPackages).not.toHaveBeenCalled();
-    });
-
-    test('passes auto-detected dev packages to generateHtmlReport', async () => {
-        const detected = new Set(['pactswift']);
-        mockDetectDevPackages.mockReturnValue(detected);
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockGenerateHtmlReport.mock.calls[0][3]).toBe(detected);
-    });
-
-    test('passes the resolved identities from the parsed Package.resolved to detectDevPackages', async () => {
-        mockGetPackagesWithInfo.mockReturnValue(new Map([['pactswift', { version: '1.0.0', url: '' }]]));
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'sbom_path') return 'sbom.json';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockDetectDevPackages).toHaveBeenCalledWith(
-            new Set(['pactswift']),
-            mockScanProject.mock.results[0].value
-        );
-    });
-
-    test('scans the project tree once when both dev detection and the dependency graph need it', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockScanProject).toHaveBeenCalledTimes(1);
-        expect(mockScanProject).toHaveBeenCalledWith(expect.any(String), '.spm-tmp');
-    });
-
-    test('does not scan the project when development_packages is given and only the SBOM is requested', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'project_file') return 'MyApp.xcodeproj';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'sbom_path') return 'sbom.json';
-            if (name === 'development_packages') return 'pactswift';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockScanProject).not.toHaveBeenCalled();
-    });
-});
-
-describe('dev package auto-detection with workspace', () => {
-    beforeEach(() => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'path/to/MyApp.xcworkspace';
-            if (name === 'scheme') return 'MyApp';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            return '';
-        });
-    });
-
-    test('scans the workspace directory as project root for dev-package detection', async () => {
-        const run = await loadRun();
-        await run();
-
-        expect(mockScanProject).toHaveBeenCalledWith(expect.stringContaining('path/to'), '.spm-tmp');
-        expect(mockDetectDevPackages).toHaveBeenCalledWith(expect.any(Set), mockScanProject.mock.results[0].value);
-    });
-
-    test('does not call detectDevPackages when development_packages is provided', async () => {
-        mockGetInput.mockImplementation((name: string) => {
-            if (name === 'workspace_file') return 'path/to/MyApp.xcworkspace';
-            if (name === 'scheme') return 'MyApp';
-            if (name === 'temporary_packages_dir_path') return '.spm-tmp';
-            if (name === 'html_report_path') return 'deps.html';
-            if (name === 'development_packages') return 'pactswift';
-            return '';
-        });
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockDetectDevPackages).not.toHaveBeenCalled();
+    test('keeps report paths separate from runner command files and the lockfile', async () => {
+        const stateFile = path.join(runner, 'action-state');
+        write(stateFile, 'state');
+        vi.stubEnv('GITHUB_STATE', stateFile);
+        inputs.set('html_report_path', stateFile);
+        await expect(run()).rejects.toThrow('separate from Package.resolved and runner command files');
+        expect(fs.readFileSync(stateFile, 'utf8')).toBe('state');
+        inputs.set('html_report_path', lockfile);
+        await expect(run()).rejects.toThrow('separate from Package.resolved and runner command files');
+        expect(mockExec).not.toHaveBeenCalled();
     });
 });

@@ -1,185 +1,67 @@
-import { vi, beforeEach, describe, test, expect } from 'vitest';
-import type { run as RunFn } from '../src/post.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { run } from '../src/post.js';
+import { createOwnedDirectory, type OwnedDirectory } from '../src/temp-dir.js';
 
-let mockGetState: ReturnType<typeof vi.fn>;
-let mockSetFailed: ReturnType<typeof vi.fn>;
-let mockRmSync: ReturnType<typeof vi.fn>;
-let mockRenameSync: ReturnType<typeof vi.fn>;
-let mockExistsSync: ReturnType<typeof vi.fn>;
-let mockResolveSafeTempDir: ReturnType<typeof vi.fn>;
+const state = vi.hoisted(() => new Map<string, string>());
+vi.mock('@actions/core', () => ({ getState: (name: string) => state.get(name) ?? '' }));
+
+let root: string;
+let lockfile: string;
+let scratch: OwnedDirectory;
+let backup: OwnedDirectory;
 
 beforeEach(() => {
-    mockGetState = vi.fn().mockReturnValue('');
-    mockSetFailed = vi.fn();
-    mockRmSync = vi.fn();
-    mockRenameSync = vi.fn();
-    mockExistsSync = vi.fn().mockReturnValue(true);
-    mockResolveSafeTempDir = vi.fn((tempDir: string) => tempDir);
-    vi.resetModules();
-
-    vi.doMock('@actions/core', () => ({
-        getState: mockGetState,
-        setFailed: mockSetFailed
-    }));
-
-    vi.doMock('fs', () => ({
-        default: {
-            rmSync: mockRmSync,
-            renameSync: mockRenameSync,
-            existsSync: mockExistsSync
-        }
-    }));
-
-    vi.doMock('../src/temp-dir.js', () => ({ resolveSafeTempDir: mockResolveSafeTempDir }));
+    state.clear();
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xcode-post-test-')));
+    lockfile = path.join(root, 'project', 'Package.resolved');
+    fs.mkdirSync(path.dirname(lockfile));
+    scratch = createOwnedDirectory(root, 'packages');
+    backup = createOwnedDirectory(root, 'backup');
+    fs.writeFileSync(path.join(backup.directory, 'Package.resolved'), 'original');
+    state.set('scratch_directory', JSON.stringify(scratch));
+    state.set('snapshot_directory', JSON.stringify(backup));
+    state.set('workspace_root', root);
+    state.set('package_resolved_path', lockfile);
 });
 
-async function loadRun(): Promise<typeof RunFn> {
-    const { run } = await import('../src/post.js');
-    return run;
-}
+afterEach(() => fs.rmSync(root, { force: true, recursive: true }));
 
-describe('post', () => {
-    test('removes tempDir when set', async () => {
-        mockGetState.mockImplementation((key: string) => (key === 'temp_dir' ? '.spm-tmp' : ''));
+test('restores a missing lockfile and can run more than once', async () => {
+    await run();
+    await run();
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe('original');
+    expect(fs.existsSync(scratch.directory)).toBe(false);
+    expect(fs.existsSync(backup.directory)).toBe(false);
+});
 
-        const run = await loadRun();
-        await run();
+test('preserves a replacement lockfile', async () => {
+    const regenerated = '{"version":3,"pins":[]}';
+    fs.writeFileSync(lockfile, regenerated);
+    await run();
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(regenerated);
+    expect(fs.existsSync(backup.directory)).toBe(false);
+});
 
-        expect(mockRmSync).toHaveBeenCalledWith('.spm-tmp', { recursive: true, force: true });
-        expect(mockResolveSafeTempDir).toHaveBeenCalledWith('.spm-tmp');
-    });
+test('keeps the original snapshot when a replacement is invalid', async () => {
+    fs.writeFileSync(lockfile, 'incomplete');
+    await expect(run()).rejects.toThrow('Package.resolved has an unsupported or invalid format.');
+    expect(fs.readFileSync(path.join(backup.directory, 'Package.resolved'), 'utf8')).toBe('original');
+});
 
-    test('does not delete a temporary path that becomes unsafe before post cleanup', async () => {
-        mockGetState.mockImplementation((key: string) => (key === 'temp_dir' ? '.spm-tmp' : ''));
-        mockResolveSafeTempDir.mockImplementation(() => {
-            throw new Error('temporary path escaped the workspace');
-        });
+test('refuses to restore through a redirected destination and keeps the backup', async () => {
+    fs.rmdirSync(path.dirname(lockfile));
+    fs.symlinkSync(root, path.dirname(lockfile));
+    await expect(run()).rejects.toThrow('symbolic links');
+    expect(fs.existsSync(path.join(root, 'Package.resolved'))).toBe(false);
+    expect(fs.readFileSync(path.join(backup.directory, 'Package.resolved'), 'utf8')).toBe('original');
+});
 
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('temporary path escaped the workspace');
-        expect(mockRmSync).not.toHaveBeenCalled();
-    });
-
-    test('restores the snapshot when temporary path validation fails and Package.resolved is missing', async () => {
-        mockGetState.mockImplementation((key: string) => {
-            if (key === 'temp_dir') return '.spm-tmp';
-            if (key === 'current_package') return '/tmp/CurrentPackage.resolved';
-            if (key === 'package_resolved_path') return 'MyApp.xcodeproj/.../Package.resolved';
-            return '';
-        });
-        mockExistsSync.mockImplementation((p: string) => p === '/tmp/CurrentPackage.resolved');
-        mockResolveSafeTempDir.mockImplementation(() => {
-            throw new Error('temporary path escaped the workspace');
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('temporary path escaped the workspace');
-
-        expect(mockRenameSync).toHaveBeenCalledWith(
-            '/tmp/CurrentPackage.resolved',
-            'MyApp.xcodeproj/.../Package.resolved'
-        );
-        expect(mockRmSync).not.toHaveBeenCalled();
-    });
-
-    test('keeps a regenerated Package.resolved when temporary path validation fails', async () => {
-        mockGetState.mockImplementation((key: string) => {
-            if (key === 'temp_dir') return '.spm-tmp';
-            if (key === 'current_package') return '/tmp/CurrentPackage.resolved';
-            if (key === 'package_resolved_path') return 'MyApp.xcodeproj/.../Package.resolved';
-            return '';
-        });
-        mockResolveSafeTempDir.mockImplementation(() => {
-            throw new Error('temporary path escaped the workspace');
-        });
-
-        const run = await loadRun();
-        await expect(run()).rejects.toThrow('temporary path escaped the workspace');
-
-        expect(mockRenameSync).not.toHaveBeenCalled();
-        expect(mockRmSync).toHaveBeenCalledExactlyOnceWith('/tmp/CurrentPackage.resolved', { force: true });
-    });
-
-    test('deletes the snapshot when packageResolvedPath already exists (successful resolve)', async () => {
-        mockGetState.mockImplementation((key: string) =>
-            key === 'current_package' ? '/tmp/CurrentPackage.resolved' : ''
-        );
-        mockExistsSync.mockReturnValue(true);
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockRmSync).toHaveBeenCalledWith('/tmp/CurrentPackage.resolved', { force: true });
-        expect(mockRenameSync).not.toHaveBeenCalled();
-    });
-
-    test('removes both tempDir and the snapshot when both are set', async () => {
-        mockGetState.mockImplementation((key: string) => {
-            if (key === 'temp_dir') return '.spm-tmp';
-            if (key === 'current_package') return '/tmp/CurrentPackage.resolved';
-            return '';
-        });
-        mockExistsSync.mockReturnValue(true);
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockRmSync).toHaveBeenCalledTimes(2);
-    });
-
-    test('does not call rmSync or renameSync when no state is set', async () => {
-        mockGetState.mockReturnValue('');
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockRmSync).not.toHaveBeenCalled();
-        expect(mockRenameSync).not.toHaveBeenCalled();
-    });
-
-    test('restores the snapshot to packageResolvedPath when xcodebuild never regenerated it', async () => {
-        mockGetState.mockImplementation((key: string) => {
-            if (key === 'current_package') return '/tmp/CurrentPackage.resolved';
-            if (key === 'package_resolved_path') return 'MyApp.xcodeproj/.../Package.resolved';
-            return '';
-        });
-        mockExistsSync.mockImplementation((p: string) => p === '/tmp/CurrentPackage.resolved');
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockRenameSync).toHaveBeenCalledWith(
-            '/tmp/CurrentPackage.resolved',
-            'MyApp.xcodeproj/.../Package.resolved'
-        );
-        expect(mockRmSync).not.toHaveBeenCalledWith('/tmp/CurrentPackage.resolved', { force: true });
-    });
-
-    test('deletes the snapshot instead of restoring when packageResolvedPath exists again', async () => {
-        mockGetState.mockImplementation((key: string) => {
-            if (key === 'current_package') return '/tmp/CurrentPackage.resolved';
-            if (key === 'package_resolved_path') return 'MyApp.xcodeproj/.../Package.resolved';
-            return '';
-        });
-        mockExistsSync.mockReturnValue(true);
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockRmSync).toHaveBeenCalledWith('/tmp/CurrentPackage.resolved', { force: true });
-        expect(mockRenameSync).not.toHaveBeenCalled();
-    });
-
-    test('does nothing for the snapshot when it no longer exists (main already cleaned it up)', async () => {
-        mockGetState.mockImplementation((key: string) =>
-            key === 'current_package' ? '/tmp/CurrentPackage.resolved' : ''
-        );
-        mockExistsSync.mockReturnValue(false);
-
-        const run = await loadRun();
-        await run();
-
-        expect(mockRenameSync).not.toHaveBeenCalled();
-        expect(mockRmSync).not.toHaveBeenCalledWith('/tmp/CurrentPackage.resolved', { force: true });
-    });
+test('recovers the snapshot even if safe scratch cleanup fails', async () => {
+    fs.rmdirSync(scratch.directory);
+    fs.symlinkSync(path.dirname(lockfile), scratch.directory);
+    await expect(run()).rejects.toThrow('symbolic links');
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe('original');
 });

@@ -3,193 +3,244 @@ import * as exec from '@actions/exec';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { resolveSafeTempDir } from './temp-dir.js';
+import { StringDecoder } from 'string_decoder';
+import { hasSharedScheme, workspaceProjects } from './project-paths.js';
+import { getLatestVersions } from './report-git.js';
+import { buildDependencyGraph, detectDevPackages, scanSelectedProjects } from './report-graph.js';
+import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
+import { createOwnedDirectory, existingOwnedDirectory, removeOwnedDirectory } from './temp-dir.js';
 import {
     getPackagesWithInfo,
-    toVersionMap,
     comparePackages,
     generateHtmlReport,
     generateSbom,
-    detectDevPackages,
-    getLatestVersions,
-    buildDependencyGraph,
-    scanProject,
-    type PackageInfo,
-    type ProjectScan
+    type CompareResult,
+    type PackageInfo
 } from './packages.js';
 
-function findSharedScheme(workspaceFile: string, scheme: string): string | null {
-    const schemeFilename = `${scheme}.xcscheme`;
-
-    // 1. Workspace-level shared schemes
-    const workspaceSchemePath = path.join(workspaceFile, 'xcshareddata', 'xcschemes', schemeFilename);
-    if (fs.existsSync(workspaceSchemePath)) return workspaceSchemePath;
-
-    // 2. Project-level shared schemes referenced by the workspace
-    const contentsPath = path.join(workspaceFile, 'contents.xcworkspacedata');
-    if (!fs.existsSync(contentsPath)) return null;
-
-    const contents = fs.readFileSync(contentsPath, 'utf8');
-    const workspaceDir = path.dirname(workspaceFile);
-
-    for (const [, ref] of contents.matchAll(/location\s*=\s*"(?:container|group):([^"]+)"/g)) {
-        const projectSchemePath = path.join(workspaceDir, ref, 'xcshareddata', 'xcschemes', schemeFilename);
-        if (fs.existsSync(projectSchemePath)) return projectSchemePath;
-    }
-
-    return null;
+interface ReportOutput {
+    input: string;
+    root: string;
+    file: string;
 }
 
-/** Matches case-insensitively against Package.resolved identities, which are always lowercase. */
+const COMMAND_FILE_VARIABLES = ['GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY'];
+
+function reportOutput(input: string, workspace: string, runnerTemp?: string): ReportOutput | undefined {
+    if (!input) return;
+    const file = path.resolve(workspace, input);
+    for (const root of runnerTemp ? [workspace, runnerTemp] : [workspace]) {
+        const canonical = fs.realpathSync(root);
+        const anchor = isInside(root, file) ? root : canonical;
+        if (isInside(anchor, file)) {
+            return { input, root: canonical, file: safePath(anchor, file, 'file', true) };
+        }
+    }
+    throw new Error('Report output must be inside the checkout or RUNNER_TEMP.');
+}
+
+function publishReport(output: ReportOutput, name: string, content: string): void {
+    writeReport(output.root, output.file, content);
+    core.setOutput(name, output.input);
+    core.info(`Report written: ${logText(output.input)}`);
+}
+
+function validateDistinctOutputs(outputs: (ReportOutput | undefined)[], lockfile: string): void {
+    const destinations = new Set([lockfile.toLowerCase()]);
+    for (const variable of COMMAND_FILE_VARIABLES) {
+        const file = process.env[variable];
+        if (file) {
+            destinations.add(path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)).toLowerCase());
+            if (statIfPresent(file)) destinations.add(fs.realpathSync.native(file).toLowerCase());
+        }
+    }
+    for (const output of outputs) {
+        if (!output) continue;
+        const destination = output.file.toLowerCase();
+        if (destinations.has(destination)) {
+            throw new Error('Each report needs its own path separate from Package.resolved and runner command files.');
+        }
+        destinations.add(destination);
+    }
+}
+
 function parseDevPackages(input: string): Set<string> {
     return new Set(
         input
             .split(/[\n,]/)
-            .map((s) => s.trim().toLowerCase())
+            .map((item) => item.trim().toLowerCase())
             .filter(Boolean)
     );
 }
 
-function writeToPath(filePath: string, content: string): void {
-    const dir = path.dirname(path.resolve(filePath));
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, content, 'utf8');
+function visibleText(value: string): string {
+    return value.replace(
+        /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+        (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`
+    );
+}
+
+function logText(value: string): string {
+    return visibleText(value).replaceAll('##[', '\\u{23}#[');
+}
+
+function markdownField(value: string): string {
+    const text = visibleText(value);
+    if (!text.trim()) return '—';
+    let length = 1;
+    for (const run of text.matchAll(/`+/g)) length = Math.max(length, run[0].length + 1);
+    const fence = '`'.repeat(length);
+    return `${fence} ${text} ${fence}`;
+}
+
+function summarizeChanges(
+    before: Map<string, PackageInfo>,
+    after: Map<string, PackageInfo>,
+    diff: CompareResult
+): string[] {
+    const lines: string[] = [];
+    const total = diff.removed.length + diff.added.length + diff.updated.length;
+    let bytes = 0;
+    for (const kind of ['removed', 'added', 'updated'] as const) {
+        for (const identity of diff[kind]) {
+            const previous = before.get(identity)?.version;
+            const current = after.get(identity)?.version;
+            const version =
+                previous !== undefined && current !== undefined
+                    ? `${markdownField(previous)} → ${markdownField(current)}${previous === current ? ' (repository or revision changed)' : ''}`
+                    : markdownField(previous ?? current ?? '');
+            const line = `- ${kind}: ${kind === 'added' ? '  ' : ''}${markdownField(identity)}: ${version}`;
+            bytes += Buffer.byteLength(line) + 1;
+            if (bytes > 64 * 1024) return [...lines, `- … ${total - lines.length} more package changes`];
+            lines.push(line);
+        }
+    }
+    return lines;
+}
+
+function xcodeLogger() {
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    const log = (line: string): void => core.info(`[xcodebuild] ${logText(line)}`);
+    return {
+        write(chunk: Buffer): void {
+            const lines = (pending + decoder.write(chunk)).split('\n');
+            pending = lines.pop()!;
+            for (const line of lines) log(line.replace(/\r$/, ''));
+            if (pending.length >= 4096) {
+                log(pending);
+                pending = '';
+            }
+        },
+        finish(): void {
+            const last = pending + decoder.end();
+            if (last) log(last);
+        }
+    };
 }
 
 export async function run(): Promise<void> {
-    const projectFile = core.getInput('project_file');
-    const workspaceFile = core.getInput('workspace_file');
+    const projectInput = core.getInput('project_file');
+    const workspaceInput = core.getInput('workspace_file');
     const scheme = core.getInput('scheme');
-    const tempDir = core.getInput('temporary_packages_dir_path');
-    const htmlReportPath = core.getInput('html_report_path');
-    const sbomPath = core.getInput('sbom_path');
-    const devPackagesInput = core.getInput('development_packages').trim();
-
-    if (!projectFile && !workspaceFile) {
-        throw new Error('Either project_file or workspace_file must be provided.');
-    }
-    if (projectFile && workspaceFile) {
+    if (!projectInput && !workspaceInput) throw new Error('Either project_file or workspace_file must be provided.');
+    if (projectInput && workspaceInput)
         throw new Error('Only one of project_file or workspace_file can be provided, not both.');
+    if (workspaceInput && !scheme) {
+        throw new Error('scheme is required when using workspace_file. Select a shared scheme in Xcode.');
     }
-    if (workspaceFile && !scheme) {
-        throw new Error(
-            'scheme is required when using workspace_file. ' +
-                'Add the scheme input to your workflow. ' +
-                'The scheme must be marked as shared in Xcode ' +
-                '(Product → Scheme → Manage Schemes → check "Shared").'
-        );
+    if (workspaceInput && (hasControlCharacters(scheme) || /[/\\]/.test(scheme))) {
+        throw new Error('The shared scheme must be a name without path separators or control characters.');
     }
-    if (scheme && !workspaceFile) {
+    if (scheme && !workspaceInput)
         core.warning('scheme input is ignored when project_file is used without workspace_file.');
-    }
 
-    if (workspaceFile && !findSharedScheme(workspaceFile, scheme)) {
+    const root = fs.realpathSync(process.cwd());
+    const container = safePath(root, path.resolve(root, projectInput || workspaceInput), 'directory');
+    const { projects, complete } = workspaceInput
+        ? workspaceProjects(root, container)
+        : { projects: [container], complete: true };
+    if (workspaceInput && !hasSharedScheme(root, [container, ...projects], scheme)) {
         throw new Error(
-            `Scheme "${scheme}" was not found in "${workspaceFile}" or any referenced project. ` +
-                `Make sure the scheme exists and is marked as shared in Xcode ` +
-                `(Product → Scheme → Manage Schemes → check "Shared").`
+            'Scheme was not found in the workspace or its referenced projects. Mark the scheme as shared in Xcode.'
         );
     }
 
-    const packageResolved = workspaceFile
-        ? `${workspaceFile}/xcshareddata/swiftpm/Package.resolved`
-        : `${projectFile}/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`;
+    const packageResolved = safePath(
+        root,
+        path.join(
+            container,
+            ...(workspaceInput ? [] : ['project.xcworkspace']),
+            'xcshareddata',
+            'swiftpm',
+            'Package.resolved'
+        ),
+        'file',
+        true
+    );
 
-    // RUNNER_TEMP is a per-job directory managed by the runner, unlike the action's own
-    // (shared, cached) install directory that a plain __dirname-based path would resolve to.
-    const snapshotDir = process.env.RUNNER_TEMP || os.tmpdir();
-    const currentPackage = path.join(snapshotDir, 'CurrentPackage.resolved');
+    const runnerTemp = process.env.RUNNER_TEMP;
+    const html = reportOutput(core.getInput('html_report_path'), root, runnerTemp);
+    const sbom = reportOutput(core.getInput('sbom_path'), root, runnerTemp);
+    if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
+    const devPackages = parseDevPackages(core.getInput('development_packages'));
 
-    const safeTempDir = resolveSafeTempDir(tempDir);
-    fs.rmSync(safeTempDir, { recursive: true, force: true });
-
-    core.saveState('temp_dir', safeTempDir);
-    core.saveState('current_package', currentPackage);
-    core.saveState('package_resolved_path', packageResolved);
-
-    // Move (not copy) the existing Package.resolved out of the way: xcodebuild only picks up
-    // newer compatible versions when there is no existing lockfile to satisfy, so this is what
-    // makes -resolvePackageDependencies actually surface available updates. If xcodebuild never
-    // gets to rewrite packageResolved (crash, error), the post step restores this snapshot back
-    // to packageResolved instead of leaving the workspace with a missing file.
-    const hadExistingResolved = fs.existsSync(packageResolved);
-    if (hadExistingResolved) {
-        fs.renameSync(packageResolved, currentPackage);
+    // Validate the baseline before moving it. A bad historical lockfile must not
+    // be misinterpreted as an empty pin list or removed from the workspace.
+    const original = statIfPresent(packageResolved);
+    const before = original ? getPackagesWithInfo(packageResolved) : new Map<string, PackageInfo>();
+    const scratch = createOwnedDirectory(root, core.getInput('temporary_packages_dir_path') || '.spm-tmp');
+    core.saveState('scratch_directory', JSON.stringify(scratch));
+    const backup = original ? createOwnedDirectory(runnerTemp || os.tmpdir(), 'xcode-packages-snapshot') : undefined;
+    if (backup) {
+        core.saveState('snapshot_directory', JSON.stringify(backup));
+        core.saveState('workspace_root', root);
+        core.saveState('package_resolved_path', packageResolved);
+        // Xcode only selects newer compatible versions when the existing lockfile is absent.
+        fs.renameSync(safePath(root, packageResolved, 'file'), path.join(backup.directory, 'Package.resolved'));
     }
 
-    fs.mkdirSync(safeTempDir, { recursive: true });
+    const stdout = xcodeLogger();
+    const stderr = xcodeLogger();
+    try {
+        await exec.exec(
+            'xcodebuild',
+            [
+                ...(workspaceInput ? ['-workspace', container, '-scheme', scheme] : ['-project', container]),
+                '-resolvePackageDependencies',
+                '-disablePackageRepositoryCache',
+                '-clonedSourcePackagesDirPath',
+                scratch.directory
+            ],
+            { silent: true, listeners: { stdout: stdout.write, stderr: stderr.write } }
+        );
+    } finally {
+        stdout.finish();
+        stderr.finish();
+    }
 
-    const xcodebuildArgs = [
-        ...(workspaceFile ? ['-workspace', workspaceFile, '-scheme', scheme] : ['-project', projectFile]),
-        '-resolvePackageDependencies',
-        '-disablePackageRepositoryCache',
-        '-clonedSourcePackagesDirPath',
-        safeTempDir
-    ];
-
-    await exec.exec('xcodebuild', xcodebuildArgs);
-
-    const beforeInfo = hadExistingResolved ? getPackagesWithInfo(currentPackage) : new Map<string, PackageInfo>();
-    const afterInfo = getPackagesWithInfo(packageResolved);
-    const before = toVersionMap(beforeInfo);
-    const after = toVersionMap(afterInfo);
+    const after = getPackagesWithInfo(safePath(root, packageResolved, 'file'));
     const diff = comparePackages(before, after);
-    const { removed, added, updated } = diff;
-
-    if (htmlReportPath || sbomPath) {
-        const projectRoot = path.resolve(path.dirname(projectFile || workspaceFile));
-        // Walked lazily and at most once: dev-package detection and the dependency graph share it,
-        // and neither needs it when development_packages is given and only the SBOM is requested.
-        let scan: ProjectScan | undefined;
-        const getScan = (): ProjectScan => (scan ??= scanProject(projectRoot, safeTempDir));
-
-        const devPackages = devPackagesInput
-            ? parseDevPackages(devPackagesInput)
-            : detectDevPackages(new Set(afterInfo.keys()), getScan());
-
-        if (htmlReportPath) {
-            const runGit = async (command: string, args: string[]): Promise<string> => {
-                const { stdout } = await exec.getExecOutput(command, args, {
-                    silent: true,
-                    // Fail fast instead of hanging on a credential prompt for a private/moved repo.
-                    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
-                });
-                return stdout;
-            };
-            const latest = await getLatestVersions(afterInfo, runGit);
-            const mermaid = buildDependencyGraph(afterInfo, getScan(), path.join(safeTempDir, 'checkouts'));
-            const html = generateHtmlReport(beforeInfo, afterInfo, diff, devPackages, latest, mermaid);
-            writeToPath(htmlReportPath, html);
-            core.setOutput('html_report_path', htmlReportPath);
-            core.info(`HTML dependency report written to ${htmlReportPath}`);
-        }
-
-        if (sbomPath) {
-            const sbom = generateSbom(afterInfo, devPackages);
-            writeToPath(sbomPath, sbom);
-            core.setOutput('sbom_path', sbomPath);
-            core.info(`CycloneDX SBOM written to ${sbomPath}`);
-        }
+    if (sbom) publishReport(sbom, 'sbom_path', generateSbom(after, devPackages));
+    if (html) {
+        const scan = scanSelectedProjects(root, projects);
+        const htmlDevPackages = devPackages.size || !complete ? devPackages : detectDevPackages(after, scan);
+        const latest = await getLatestVersions(after);
+        const directory = existingOwnedDirectory(scratch);
+        const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;
+        publishReport(
+            html,
+            'html_report_path',
+            generateHtmlReport(before, after, diff, htmlDevPackages, latest, graph)
+        );
     }
 
-    fs.rmSync(resolveSafeTempDir(safeTempDir), { recursive: true, force: true });
-    fs.rmSync(currentPackage, { force: true });
+    removeOwnedDirectory(scratch);
+    if (backup) removeOwnedDirectory(backup);
 
-    if (removed.length === 0 && added.length === 0 && updated.length === 0) {
-        core.info('Dependencies up to date');
-        core.setOutput('dependenciesChanged', 'false');
-        core.setOutput('summary', '');
-        return;
-    }
-
-    const lines = [
-        ...removed.map((k) => `- removed: ${k}: ${before.get(k)}`),
-        ...added.map((k) => `- added:   ${k}: ${after.get(k)}`),
-        ...updated.map((k) => `- updated: ${k}: ${before.get(k)} → ${after.get(k)}`)
-    ];
-
-    const summary = lines.join('\n');
-    core.info(`Dependencies changed:\n${summary}`);
-    core.setOutput('dependenciesChanged', 'true');
-    core.setOutput('summary', summary);
+    const lines = summarizeChanges(before, after, diff);
+    core.info(lines.length ? 'Dependencies changed:' : 'Dependencies up to date');
+    for (const line of lines) core.info(`[dependencies] ${logText(line)}`);
+    core.setOutput('dependenciesChanged', lines.length ? 'true' : 'false');
+    core.setOutput('summary', lines.join('\n'));
 }

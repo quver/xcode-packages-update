@@ -1,41 +1,35 @@
 import fs from 'fs';
 import path from 'path';
+import { safePath, statIfPresent } from './safe-files.js';
 
-/** Resolve the temporary directory without allowing an ancestor symlink to escape the workspace. */
-export function resolveSafeTempDir(tempDir: string, workspaceDir = process.cwd()): string {
-    const workspacePath = path.resolve(workspaceDir);
-    const workspaceRealPath = fs.realpathSync(workspacePath);
-    const resolved = path.resolve(workspacePath, tempDir);
+export interface OwnedDirectory {
+    root: string;
+    directory: string;
+    device: number;
+    inode: number;
+}
 
-    const insideWorkspace = (candidate: string, root: string): boolean => {
-        const relative = path.relative(root, candidate);
-        return (
-            relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
-        );
-    };
+/** Create a fresh sibling of the configured path. Existing contents are never removed. */
+export function createOwnedDirectory(root: string, base: string): OwnedDirectory {
+    const target = safePath(root, path.resolve(root, base), 'directory', true);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    safePath(root, path.resolve(root, base), 'directory', true);
+    const directory = fs.mkdtempSync(`${target}-`);
+    const stat = fs.lstatSync(directory);
+    return { root: fs.realpathSync(root), directory, device: stat.dev, inode: stat.ino };
+}
 
-    const unsafePath = (): Error =>
-        new Error(`temporary_packages_dir_path ("${tempDir}") must resolve to a subdirectory inside the workspace.`);
-
-    if (!insideWorkspace(resolved, workspacePath)) throw unsafePath();
-
-    // The directory and some of its parents may not exist yet. Resolve the nearest
-    // existing ancestor, then append the missing components to its real path.
-    let existing = resolved;
-    while (true) {
-        try {
-            const entry = fs.lstatSync(existing);
-            // rmSync unlinks a symlink at the leaf. Resolve its parent so cleanup
-            // keeps that behavior instead of deleting the symlink's referent.
-            if (existing === resolved && entry.isSymbolicLink()) existing = path.dirname(existing);
-            break;
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-            existing = path.dirname(existing);
-        }
+export function existingOwnedDirectory(owned: OwnedDirectory): string | undefined {
+    const directory = safePath(owned.root, owned.directory, 'directory', true);
+    const stat = statIfPresent(directory);
+    if (!stat) return;
+    if (stat.dev !== owned.device || stat.ino !== owned.inode) {
+        throw new Error('Temporary directory no longer belongs to this invocation.');
     }
+    return directory;
+}
 
-    const realPath = path.resolve(fs.realpathSync(existing), path.relative(existing, resolved));
-    if (!insideWorkspace(realPath, workspaceRealPath)) throw unsafePath();
-    return realPath;
+export function removeOwnedDirectory(owned: OwnedDirectory): void {
+    const directory = existingOwnedDirectory(owned);
+    if (directory) fs.rmSync(directory, { recursive: true, force: true });
 }

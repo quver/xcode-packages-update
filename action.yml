@@ -3,16 +3,16 @@ description: Resolves Xcode Swift Package Manager dependencies and reports what 
 
 inputs:
   project_file:
-    description: Path to the .xcodeproj file. Mutually exclusive with workspace_file.
+    description: Path to the .xcodeproj within the checkout. Mutually exclusive with workspace_file.
     required: false
   workspace_file:
-    description: Path to the .xcworkspace file. Mutually exclusive with project_file. Requires scheme.
+    description: Path to the .xcworkspace within the checkout. Mutually exclusive with project_file. Requires scheme.
     required: false
   scheme:
     description: Xcode scheme to use. Required when workspace_file is provided. Must be a shared scheme. Ignored when using project_file.
     required: false
   temporary_packages_dir_path:
-    description: Path to a temporary directory for cloned SPM sources
+    description: Base path inside the checkout for a fresh, per-invocation directory for cloned SwiftPM sources.
     required: false
     default: .spm-tmp
   html_report_path:
@@ -20,13 +20,13 @@ inputs:
       Optional path where the HTML dependency report will be written.
       The report lists every resolved package with its repository URL,
       installed version, latest resolved version, dependency type, and change status.
-      Parent directories are created automatically.
+      The path must be inside the checkout or RUNNER_TEMP. Parent directories are created automatically.
     required: false
   sbom_path:
     description: >
       Optional path where the CycloneDX 1.6 JSON SBOM will be written.
-      Development packages are tagged with scope "excluded"; app packages with "required".
-      Parent directories are created automatically.
+      Components have scope "required" unless explicitly listed in development_packages.
+      The path must be inside the checkout or RUNNER_TEMP. Parent directories are created automatically.
     required: false
   development_packages:
     description: >
@@ -38,7 +38,7 @@ inputs:
 
 outputs:
   dependenciesChanged:
-    description: 'true if any package was added, removed or updated'
+    description: 'true if any package was added, removed or changed version, branch, revision or repository'
   summary:
     description: 'Human-readable list of added, removed and updated packages'
   html_report_path:

@@ -1068,14 +1068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path7 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path10 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path7 && path7[0] !== "/") {
-          path7 = `/${path7}`;
+        if (path10 && path10[0] !== "/") {
+          path10 = `/${path10}`;
         }
-        return new URL(`${origin}${path7}`);
+        return new URL(`${origin}${path10}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -1526,39 +1526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path7, origin }
+          request: { method, path: path10, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path7);
+        debuglog("sending request to %s %s/%s", method, origin, path10);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path7, origin },
+          request: { method, path: path10, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path7,
+          path10,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path7, origin }
+          request: { method, path: path10, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path7);
+        debuglog("trailers received from %s %s/%s", method, origin, path10);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path7, origin },
+          request: { method, path: path10, origin },
           error: error2
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path7,
+          path10,
           error2.message
         );
       });
@@ -1607,9 +1607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path7, origin }
+            request: { method, path: path10, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path7);
+          debuglog("sending request to %s %s/%s", method, origin, path10);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -1672,7 +1672,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path7,
+        path: path10,
         method,
         body,
         headers,
@@ -1687,11 +1687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path7 !== "string") {
+        if (typeof path10 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path7[0] !== "/" && !(path7.startsWith("http://") || path7.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path10[0] !== "/" && !(path10.startsWith("http://") || path10.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path7)) {
+        } else if (invalidPathRegex.test(path10)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -1757,7 +1757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path7, query) : path7;
+        this.path = query ? buildURL(path10, query) : path10;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -5967,8 +5967,20 @@ var require_client_h1 = __commonJS({
       finish() {
         assert(currentParser === null);
         assert(this.ptr != null);
-        assert(!this.paused);
         const { llhttp } = this;
+        if (this.paused) {
+          let data;
+          do {
+            llhttp.llhttp_resume(this.ptr);
+            this.paused = false;
+            data = this.socket.read() || EMPTY_BUF;
+            this.execute(data);
+          } while (this.paused && data.length > 0);
+          if (this.paused) {
+            llhttp.llhttp_resume(this.ptr);
+            this.paused = false;
+          }
+        }
         let ret;
         try {
           currentParser = this;
@@ -6450,7 +6462,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path7, host, upgrade, blocking, reset } = request;
+      const { method, path: path10, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -6531,7 +6543,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path7} HTTP/1.1\r
+      let header = `${method} ${path10} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -7060,7 +7072,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path7, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path10, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -7157,7 +7169,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path7;
+      headers[HTTP2_HEADER_PATH] = path10;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -7510,9 +7522,13 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path7 = search ? `${pathname}${search}` : pathname;
-        this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, this.opts.origin !== origin);
-        this.opts.path = path7;
+        const path10 = search ? `${pathname}${search}` : pathname;
+        const crossOrigin = !this.opts.origin || new URL(this.opts.origin).origin !== origin;
+        this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, crossOrigin);
+        this.opts.path = path10;
+        if (crossOrigin && this.opts.servername != null) {
+          this.opts.servername = null;
+        }
         this.opts.origin = origin;
         this.opts.maxRedirections = 0;
         this.opts.query = null;
@@ -8751,10 +8767,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path7 = "/",
+          path: path10 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path7;
+        opts.path = origin + path10;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -8786,7 +8802,7 @@ var require_proxy_agent = __commonJS({
         this[kInterceptors] = opts.interceptors?.ProxyAgent && Array.isArray(opts.interceptors.ProxyAgent) ? opts.interceptors.ProxyAgent : [];
         this[kRequestTls] = opts.requestTls;
         this[kProxyTls] = opts.proxyTls;
-        this[kProxyHeaders] = opts.headers || {};
+        this[kProxyHeaders] = { ...opts.headers };
         this[kTunnelProxy] = proxyTunnel;
         if (opts.auth && opts.token) {
           throw new InvalidArgumentError("opts.auth cannot be used in combination with opts.token");
@@ -8941,16 +8957,22 @@ var require_env_http_proxy_agent = __commonJS({
           });
         }
         const { httpProxy, httpsProxy, noProxy, ...agentOpts } = opts;
-        this[kNoProxyAgent] = new Agent(agentOpts);
+        const { connect, tls, requestTls } = agentOpts;
+        const connectOpts = typeof connect === "function" ? void 0 : connect;
+        const tlsOpts = typeof tls === "object" ? tls : void 0;
+        this[kNoProxyAgent] = new Agent(
+          requestTls && typeof connect !== "function" ? { ...agentOpts, connect: { ...requestTls, ...connect } } : agentOpts
+        );
+        const proxyOpts = connectOpts || tlsOpts ? { ...agentOpts, requestTls: { ...tlsOpts, ...requestTls, ...connectOpts } } : agentOpts;
         const HTTP_PROXY = httpProxy ?? process.env.http_proxy ?? process.env.HTTP_PROXY;
         if (HTTP_PROXY) {
-          this[kHttpProxyAgent] = new ProxyAgent2({ ...agentOpts, uri: HTTP_PROXY });
+          this[kHttpProxyAgent] = new ProxyAgent2({ ...proxyOpts, uri: HTTP_PROXY });
         } else {
           this[kHttpProxyAgent] = this[kNoProxyAgent];
         }
         const HTTPS_PROXY = httpsProxy ?? process.env.https_proxy ?? process.env.HTTPS_PROXY;
         if (HTTPS_PROXY) {
-          this[kHttpsProxyAgent] = new ProxyAgent2({ ...agentOpts, uri: HTTPS_PROXY });
+          this[kHttpsProxyAgent] = new ProxyAgent2({ ...proxyOpts, uri: HTTPS_PROXY });
         } else {
           this[kHttpsProxyAgent] = this[kHttpProxyAgent];
         }
@@ -10076,6 +10098,7 @@ var require_api_stream = __commonJS({
         this.body = body;
         this.onInfo = onInfo || null;
         this.throwOnError = throwOnError || false;
+        this.responseStarted = false;
         if (util.isStream(body)) {
           body.on("error", (err) => {
             this.onError(err);
@@ -10133,11 +10156,14 @@ var require_api_stream = __commonJS({
               util.destroy(res2, err);
             }
             this.callback = null;
-            this.runInAsyncScope(callback2, null, err || null, { opaque: opaque2, trailers });
+            if (callback2) {
+              this.runInAsyncScope(callback2, null, err || null, { opaque: opaque2, trailers });
+            }
             if (err) {
               abort();
             }
           });
+          this.responseStarted = true;
         }
         res.on("drain", resume);
         this.res = res;
@@ -10164,7 +10190,7 @@ var require_api_stream = __commonJS({
         if (res) {
           this.res = null;
           util.destroy(res, err);
-        } else if (callback) {
+        } else if (callback && !this.responseStarted) {
           this.callback = null;
           queueMicrotask(() => {
             this.runInAsyncScope(callback, null, err, { opaque });
@@ -10726,20 +10752,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path7) {
-      if (typeof path7 !== "string") {
-        return path7;
+    function safeUrl(path10) {
+      if (typeof path10 !== "string") {
+        return path10;
       }
-      const pathSegments = path7.split("?");
+      const pathSegments = path10.split("?");
       if (pathSegments.length !== 2) {
-        return path7;
+        return path10;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path7, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path7);
+    function matchKey(mockDispatch2, { path: path10, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path10);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -10761,7 +10787,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path7 }) => matchValue(safeUrl(path7), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path10 }) => matchValue(safeUrl(path10), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -10799,9 +10825,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path7, method, body, headers, query } = opts;
+      const { path: path10, method, body, headers, query } = opts;
       return {
-        path: path7,
+        path: path10,
         method,
         body,
         headers,
@@ -11264,10 +11290,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path7, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path10, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path7,
+            Path: path10,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -11418,6 +11444,7 @@ var require_global2 = __commonJS({
     var globalDispatcher = /* @__PURE__ */ Symbol.for("undici.globalDispatcher.1");
     var { InvalidArgumentError } = require_errors();
     var Agent = require_agent();
+    var fallbackDispatcher;
     if (getGlobalDispatcher() === void 0) {
       setGlobalDispatcher(new Agent());
     }
@@ -11425,15 +11452,23 @@ var require_global2 = __commonJS({
       if (!agent || typeof agent.dispatch !== "function") {
         throw new InvalidArgumentError("Argument agent must implement Agent");
       }
-      Object.defineProperty(globalThis, globalDispatcher, {
-        value: agent,
-        writable: true,
-        enumerable: false,
-        configurable: false
-      });
+      try {
+        Object.defineProperty(globalThis, globalDispatcher, {
+          value: agent,
+          writable: true,
+          enumerable: false,
+          configurable: false
+        });
+      } catch (err) {
+        if (err instanceof TypeError) {
+          fallbackDispatcher = agent;
+          return;
+        }
+        throw err;
+      }
     }
     function getGlobalDispatcher() {
-      return globalThis[globalDispatcher];
+      return globalThis[globalDispatcher] ?? fallbackDispatcher;
     }
     module2.exports = {
       setGlobalDispatcher,
@@ -16146,9 +16181,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path7) {
-      for (let i = 0; i < path7.length; ++i) {
-        const code = path7.charCodeAt(i);
+    function validateCookiePath(path10) {
+      for (let i = 0; i < path10.length; ++i) {
+        const code = path10.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -16904,7 +16939,7 @@ var require_util7 = __commonJS({
     "use strict";
     var { kReadyState, kController, kResponse, kBinaryType, kWebSocketURL } = require_symbols5();
     var { states, opcodes } = require_constants5();
-    var { ErrorEvent, createFastMessageEvent } = require_events();
+    var { ErrorEvent, CloseEvent, createFastMessageEvent } = require_events();
     var { isUtf8 } = require("node:buffer");
     var { collectASequenceOfCodePointsFast, removeHTTPWhitespace } = require_data_url();
     function isConnecting(ws) {
@@ -16996,10 +17031,20 @@ var require_util7 = __commonJS({
       if (response?.socket && !response.socket.destroyed) {
         response.socket.destroy();
       }
+      const wasConnecting = isConnecting(ws);
+      if (wasConnecting) {
+        ws[kReadyState] = states.CLOSED;
+      }
       if (reason) {
         fireEvent("error", ws, (type, init) => new ErrorEvent(type, init), {
           error: new Error(reason),
           message: reason
+        });
+      }
+      if (wasConnecting) {
+        fireEvent("close", ws, (type, init) => new CloseEvent(type, init), {
+          wasClean: false,
+          code: 1006
         });
       }
     }
@@ -17160,7 +17205,7 @@ var require_connection = __commonJS({
       kReceivedClose,
       kResponse
     } = require_symbols5();
-    var { fireEvent, failWebsocketConnection, isClosing, isClosed, isEstablished, parseExtensions } = require_util7();
+    var { fireEvent, failWebsocketConnection, isConnecting, isClosing, isClosed, isEstablished, parseExtensions } = require_util7();
     var { channels } = require_diagnostics();
     var { CloseEvent } = require_events();
     var { makeRequest } = require_request2();
@@ -17204,7 +17249,9 @@ var require_connection = __commonJS({
         dispatcher: options.dispatcher,
         processResponse(response) {
           if (response.type === "error" || response.status !== 101) {
-            failWebsocketConnection(ws, "Received network error or non-101 status code.");
+            if (isConnecting(ws)) {
+              failWebsocketConnection(ws, "Received network error or non-101 status code.");
+            }
             return;
           }
           if (protocols.length !== 0 && !response.headersList.get("Sec-WebSocket-Protocol")) {
@@ -19068,11 +19115,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path7 = opts.path;
+          let path10 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path7 = `/${path7}`;
+            path10 = `/${path10}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path7);
+          url = new URL(util.parseOrigin(url).origin + path10);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -19586,9 +19633,6 @@ var _summary = new Summary();
 
 // node_modules/@actions/core/lib/platform.js
 var import_os2 = __toESM(require("os"), 1);
-
-// node_modules/@actions/exec/lib/exec.js
-var import_string_decoder = require("string_decoder");
 
 // node_modules/@actions/exec/lib/toolrunner.js
 var os3 = __toESM(require("os"), 1);
@@ -20304,38 +20348,6 @@ function exec(commandLine, args, options) {
     return runner.exec();
   });
 }
-function getExecOutput(commandLine, args, options) {
-  return __awaiter5(this, void 0, void 0, function* () {
-    var _a, _b;
-    let stdout = "";
-    let stderr = "";
-    const stdoutDecoder = new import_string_decoder.StringDecoder("utf8");
-    const stderrDecoder = new import_string_decoder.StringDecoder("utf8");
-    const originalStdoutListener = (_a = options === null || options === void 0 ? void 0 : options.listeners) === null || _a === void 0 ? void 0 : _a.stdout;
-    const originalStdErrListener = (_b = options === null || options === void 0 ? void 0 : options.listeners) === null || _b === void 0 ? void 0 : _b.stderr;
-    const stdErrListener = (data) => {
-      stderr += stderrDecoder.write(data);
-      if (originalStdErrListener) {
-        originalStdErrListener(data);
-      }
-    };
-    const stdOutListener = (data) => {
-      stdout += stdoutDecoder.write(data);
-      if (originalStdoutListener) {
-        originalStdoutListener(data);
-      }
-    };
-    const listeners = Object.assign(Object.assign({}, options === null || options === void 0 ? void 0 : options.listeners), { stdout: stdOutListener, stderr: stdErrListener });
-    const exitCode = yield exec(commandLine, args, Object.assign(Object.assign({}, options), { listeners }));
-    stdout += stdoutDecoder.end();
-    stderr += stderrDecoder.end();
-    return {
-      exitCode,
-      stdout,
-      stderr
-    };
-  });
-}
 
 // node_modules/@actions/core/lib/platform.js
 var platform = import_os2.default.platform();
@@ -20389,380 +20401,339 @@ function saveState(name, value) {
 // src/main.ts
 var import_fs4 = __toESM(require("fs"), 1);
 var import_os3 = __toESM(require("os"), 1);
-var import_path3 = __toESM(require("path"), 1);
+var import_path5 = __toESM(require("path"), 1);
+var import_string_decoder = require("string_decoder");
 
-// src/temp-dir.ts
+// src/project-paths.ts
+var import_path2 = __toESM(require("path"), 1);
+
+// src/safe-files.ts
 var import_fs2 = __toESM(require("fs"), 1);
 var import_path = __toESM(require("path"), 1);
-function resolveSafeTempDir(tempDir, workspaceDir = process.cwd()) {
-  const workspacePath = import_path.default.resolve(workspaceDir);
-  const workspaceRealPath = import_fs2.default.realpathSync(workspacePath);
-  const resolved = import_path.default.resolve(workspacePath, tempDir);
-  const insideWorkspace = (candidate, root) => {
-    const relative2 = import_path.default.relative(root, candidate);
-    return relative2 !== "" && relative2 !== ".." && !relative2.startsWith(`..${import_path.default.sep}`) && !import_path.default.isAbsolute(relative2);
-  };
-  const unsafePath = () => new Error(`temporary_packages_dir_path ("${tempDir}") must resolve to a subdirectory inside the workspace.`);
-  if (!insideWorkspace(resolved, workspacePath)) throw unsafePath();
-  let existing = resolved;
-  while (true) {
-    try {
-      const entry = import_fs2.default.lstatSync(existing);
-      if (existing === resolved && entry.isSymbolicLink()) existing = import_path.default.dirname(existing);
-      break;
-    } catch (error2) {
-      if (error2.code !== "ENOENT") throw error2;
-      existing = import_path.default.dirname(existing);
+function isInside(root, target) {
+  const relative2 = import_path.default.relative(root, target);
+  return relative2 !== "" && relative2 !== ".." && !relative2.startsWith(`..${import_path.default.sep}`) && !import_path.default.isAbsolute(relative2);
+}
+function hasControlCharacters(value) {
+  return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+}
+function statIfPresent(file) {
+  try {
+    return import_fs2.default.lstatSync(file);
+  } catch (error2) {
+    if (error2.code !== "ENOENT") throw error2;
+  }
+}
+function safePath(root, target, leaf, allowMissing = false) {
+  if (hasControlCharacters(target) || !isInside(root, target)) {
+    throw new Error("Path must be inside the permitted directory and free of control characters.");
+  }
+  const parts = import_path.default.relative(root, target).split(import_path.default.sep);
+  let current = import_fs2.default.realpathSync(root);
+  for (const [index, part] of parts.entries()) {
+    current = import_path.default.join(current, part);
+    const stat2 = statIfPresent(current);
+    if (!stat2 && allowMissing) return import_path.default.join(current, ...parts.slice(index + 1));
+    if (!stat2) throw new Error("Required path does not exist.");
+    const directory = index < parts.length - 1 || leaf === "directory";
+    if (directory ? !stat2.isDirectory() : !stat2.isFile()) {
+      throw new Error("Expected a regular file or directory without symbolic links.");
     }
   }
-  const realPath = import_path.default.resolve(import_fs2.default.realpathSync(existing), import_path.default.relative(existing, resolved));
-  if (!insideWorkspace(realPath, workspaceRealPath)) throw unsafePath();
-  return realPath;
+  return current;
+}
+function readRegularText(file, maxBytes) {
+  const fd = import_fs2.default.openSync(file, import_fs2.default.constants.O_RDONLY | import_fs2.default.constants.O_NOFOLLOW | import_fs2.default.constants.O_NONBLOCK);
+  try {
+    const stat2 = import_fs2.default.fstatSync(fd);
+    if (!stat2.isFile() || stat2.size > maxBytes)
+      throw new Error("File is not a regular file within the size limit.");
+    const buffer = Buffer.alloc(stat2.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = import_fs2.default.readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length));
+      length += count;
+    }
+    throw new Error("File grew during the read.");
+  } finally {
+    import_fs2.default.closeSync(fd);
+  }
+}
+function writeReport(root, file, content) {
+  const target = safePath(root, file, "file", true);
+  const parent = import_path.default.dirname(target);
+  import_fs2.default.mkdirSync(parent, { recursive: true });
+  safePath(root, file, "file", true);
+  const staging = import_fs2.default.mkdtempSync(import_path.default.join(parent, ".xcode-report-"));
+  const temporary = import_path.default.join(staging, "report");
+  try {
+    import_fs2.default.writeFileSync(temporary, content, { encoding: "utf8", mode: 384, flag: "wx" });
+    import_fs2.default.renameSync(temporary, safePath(root, file, "file", true));
+  } finally {
+    import_fs2.default.rmSync(staging, { recursive: true, force: true });
+  }
 }
 
-// src/packages.ts
-var import_fs3 = __toESM(require("fs"), 1);
-var import_path2 = __toESM(require("path"), 1);
-var import_crypto = require("crypto");
-function parseResolved(filePath) {
-  const content = import_fs3.default.readFileSync(filePath, "utf8");
-  const parsed = JSON.parse(content);
-  if ("object" in parsed) {
-    const pins = parsed.object?.pins;
-    if (!Array.isArray(pins)) return [];
-    return pins.map((pin) => ({
-      identity: identityFromUrl(pin.repositoryURL),
-      location: pin.repositoryURL,
-      state: pin.state
-    }));
+// src/project-paths.ts
+var WORKSPACE_MAX_BYTES = 1024 * 1024;
+var MAX_PROJECT_REFERENCES = 256;
+var XML_ENTITIES = { amp: "&", apos: "'", gt: ">", lt: "<", quot: '"' };
+function decodeLocation(location) {
+  return location.replace(/&(amp|apos|gt|lt|quot|#[0-9]{1,7}|#x[0-9a-f]{1,6});/gi, (original, entity) => {
+    if (!entity.startsWith("#")) return XML_ENTITIES[entity] ?? original;
+    const code = entity.startsWith("#x") ? Number.parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+    return code <= 1114111 ? String.fromCodePoint(code) : original;
+  });
+}
+function workspaceProjects(root, workspace) {
+  const file = safePath(root, import_path2.default.join(workspace, "contents.xcworkspacedata"), "file", true);
+  if (!statIfPresent(file)) return { projects: [], complete: false };
+  const workspaceDir = import_path2.default.dirname(workspace);
+  const groups = [workspaceDir];
+  const projects = /* @__PURE__ */ new Set();
+  let remainingReferences = MAX_PROJECT_REFERENCES;
+  let complete = true;
+  let contents;
+  try {
+    contents = readRegularText(file, WORKSPACE_MAX_BYTES);
+  } catch {
+    throw new Error("Could not read workspace metadata within the file size limit.");
   }
-  return Array.isArray(parsed.pins) ? parsed.pins : [];
-}
-function resolveVersion(state) {
-  if (state?.version) return state.version;
-  if (state?.branch) {
-    return state.revision ? `${state.branch}+${state.revision.slice(0, 7)}` : state.branch;
-  }
-  return state?.revision ?? "";
-}
-function getPackagesWithInfo(filePath) {
-  const pins = parseResolved(filePath);
-  return new Map(
-    pins.map((pin) => [
-      pin.identity,
-      {
-        version: resolveVersion(pin.state),
-        url: pin.location ?? ""
-      }
-    ])
-  );
-}
-function toVersionMap(info2) {
-  return new Map([...info2].map(([identity, { version }]) => [identity, version]));
-}
-function compareVersionParts(a, b) {
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return 0;
-}
-function selectLatestStableVersion(tags) {
-  let best = null;
-  for (const raw of tags) {
-    const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(raw.trim());
-    if (!match) continue;
-    const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
-    if (!best || compareVersionParts(parts, best) > 0) {
-      best = parts;
+  const tags = contents.replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").matchAll(/<(\/?)(Group|FileRef)(?=[\s/>])([^<>]*)>/g);
+  for (const [, closing, tag, attributes] of tags) {
+    if (closing) {
+      if (tag === "Group" && groups.length > 1) groups.pop();
+      continue;
+    }
+    const group = groups[groups.length - 1];
+    const location = /(?:^|\s)location\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
+    const [, kind, relative2] = /^(group|container):([\s\S]*)$/.exec(location?.[1] ?? location?.[2] ?? "") ?? [];
+    const decoded = relative2 && decodeLocation(relative2);
+    const target = decoded && !import_path2.default.isAbsolute(decoded) ? import_path2.default.resolve(kind === "group" ? group : workspaceDir, decoded) : void 0;
+    if (tag === "Group" && !attributes.trimEnd().endsWith("/")) groups.push(target ?? group);
+    if (tag !== "FileRef" || !target || import_path2.default.extname(target) !== ".xcodeproj") continue;
+    if (remainingReferences-- === 0) return { projects: [...projects], complete: false };
+    try {
+      projects.add(safePath(root, target, "directory"));
+    } catch {
+      complete = false;
     }
   }
-  return best ? best.join(".") : "";
+  return { projects: [...projects], complete };
 }
-var GIT_LS_REMOTE_CONCURRENCY = 8;
-var GIT_LS_REMOTE_TIMEOUT_MS = 15e3;
-var REFS_TAGS_PREFIX = "refs/tags/";
-async function mapWithConcurrency(items, limit, fn) {
-  const results = new Array(items.length);
+function hasSharedScheme(root, containers, scheme) {
+  return containers.some((container) => {
+    try {
+      return Boolean(
+        safePath(root, import_path2.default.join(container, "xcshareddata", "xcschemes", `${scheme}.xcscheme`), "file")
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
+// src/report-git.ts
+var import_node_child_process = require("node:child_process");
+var CONCURRENCY = 8;
+var QUERY_TIMEOUT_MS = 15e3;
+var LOOKUP_DEADLINE_MS = 3e4;
+var MAX_QUERIES = 128;
+var MAX_OUTPUT_BYTES = 1024 * 1024;
+var MAX_REFS = 1e4;
+var MAX_LINE_BYTES = 1024;
+function stableVersion(tag) {
+  const match = /^v?(\d{1,15})\.(\d{1,15})\.(\d{1,15})$/.exec(tag.trim());
+  return match?.slice(1).map(Number);
+}
+function newerVersion(candidate, current = []) {
+  if (!candidate) return current;
+  for (let index = 0; index < candidate.length; index++) {
+    if (candidate[index] !== current[index]) {
+      return current[index] === void 0 || candidate[index] > current[index] ? candidate : current;
+    }
+  }
+  return current;
+}
+function lookupVersion(repository, timeoutMs) {
+  return new Promise((resolve2) => {
+    const child2 = (0, import_node_child_process.spawn)("git", ["ls-remote", "--tags", "--refs", "--", repository], {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_ALLOW_PROTOCOL: "http:https:ssh:git"
+      }
+    });
+    let failed = false;
+    let closed = false;
+    let receivedBytes = 0;
+    let refCount = 0;
+    let pending = "";
+    let best = [];
+    function stop() {
+      if (failed) return;
+      failed = true;
+      if (closed) return;
+      if (child2.pid !== void 0) {
+        try {
+          process.kill(-child2.pid, "SIGKILL");
+        } catch {
+          child2.kill("SIGKILL");
+        }
+      }
+      child2.stdout.destroy();
+      child2.stderr.destroy();
+    }
+    function allowChunk(chunk) {
+      receivedBytes += chunk.length;
+      if (receivedBytes > MAX_OUTPUT_BYTES) stop();
+      return !failed;
+    }
+    function processLine(line) {
+      if (++refCount > MAX_REFS || line.length > MAX_LINE_BYTES) {
+        stop();
+        return;
+      }
+      const ref = /^[a-f0-9]+\trefs\/tags\/(.+)$/i.exec(line);
+      if (ref) best = newerVersion(stableVersion(ref[1]), best);
+    }
+    const timer = setTimeout(stop, timeoutMs);
+    child2.stdout.on("data", (chunk) => {
+      if (!allowChunk(chunk)) return;
+      const text = pending + chunk.toString("latin1");
+      let start = 0;
+      let newline = text.indexOf("\n");
+      while (newline !== -1 && !failed) {
+        processLine(text.slice(start, newline));
+        start = newline + 1;
+        newline = text.indexOf("\n", start);
+      }
+      pending = text.slice(start);
+      if (pending.length > MAX_LINE_BYTES) stop();
+    });
+    child2.stderr.on("data", allowChunk);
+    child2.once("error", stop);
+    child2.once("close", (code) => {
+      closed = true;
+      clearTimeout(timer);
+      if (!failed && code === 0 && pending) processLine(pending);
+      resolve2(!failed && code === 0 ? best.join(".") : "");
+    });
+  });
+}
+async function getLatestVersions(packages) {
+  const candidates = [...packages].filter(
+    ([, { url }]) => /^(?:https?:\/\/|(?:ssh|git):\/\/|[\w.-]+@[\w.-]+:)/i.test(url)
+  );
+  const results = /* @__PURE__ */ new Map();
+  const deadline = performance.now() + LOOKUP_DEADLINE_MS;
   let next = 0;
   async function worker() {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index]);
+    while (next < Math.min(candidates.length, MAX_QUERIES)) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return;
+      const [identity, { url }] = candidates[next++];
+      try {
+        const version = await lookupVersion(url, Math.min(QUERY_TIMEOUT_MS, remaining));
+        if (version) results.set(identity, version);
+      } catch {
+      }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, worker));
   return results;
 }
-function withTimeout(promise, ms, fallback) {
-  promise.catch(() => {
-  });
-  return new Promise((resolve2) => {
-    const timer = setTimeout(() => resolve2(fallback), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve2(value);
-      },
-      () => {
-        clearTimeout(timer);
-        resolve2(fallback);
-      }
-    );
-  });
+
+// src/report-graph.ts
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path = __toESM(require("node:path"), 1);
+
+// src/packages.ts
+var import_crypto = require("crypto");
+var import_path3 = __toESM(require("path"), 1);
+var MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
+var MAX_PINS = 1e4;
+var MAX_PIN_FIELD_LENGTH = 8192;
+var INVALID_LOCKFILE = "Package.resolved has an unsupported or invalid format.";
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-async function getLatestVersions(afterInfo, runGit) {
-  const entries = [...afterInfo.entries()].filter(([, info2]) => info2.url);
-  const results = await mapWithConcurrency(entries, GIT_LS_REMOTE_CONCURRENCY, async ([identity, info2]) => {
-    try {
-      const stdout = await withTimeout(
-        runGit("git", ["ls-remote", "--tags", "--refs", "--", info2.url]),
-        GIT_LS_REMOTE_TIMEOUT_MS,
-        ""
-      );
-      const tags = stdout.split("\n").map((line) => line.slice(line.indexOf("	") + 1).trim()).filter((ref) => ref.startsWith(REFS_TAGS_PREFIX)).map((ref) => ref.slice(REFS_TAGS_PREFIX.length));
-      return [identity, selectLatestStableVersion(tags)];
-    } catch {
-      return [identity, ""];
-    }
-  });
-  return new Map(results.filter(([, version]) => version));
+function pinString(value) {
+  if (value === void 0 || value === null) return void 0;
+  if (typeof value !== "string" || value.length > MAX_PIN_FIELD_LENGTH) throw new Error(INVALID_LOCKFILE);
+  return value;
+}
+function parseResolved(filePath) {
+  let content;
+  try {
+    content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
+  } catch {
+    throw new Error("Unable to read Package.resolved as a bounded regular file.");
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error(INVALID_LOCKFILE);
+  }
+  if (!isRecord(parsed)) throw new Error(INVALID_LOCKFILE);
+  const schema = parsed.version;
+  if ((schema === 1 || schema === void 0) && !("pins" in parsed) && isRecord(parsed.object)) {
+    if (Array.isArray(parsed.object.pins)) return { pins: parsed.object.pins, legacy: true };
+  }
+  if ((schema === 2 || schema === 3 || schema === void 0) && !("object" in parsed)) {
+    if (Array.isArray(parsed.pins)) return { pins: parsed.pins, legacy: false };
+  }
+  throw new Error(INVALID_LOCKFILE);
+}
+function resolveVersion(state) {
+  if (state.version) return state.version;
+  if (state.branch) {
+    return state.revision ? `${state.branch}+${state.revision.slice(0, 7)}` : state.branch;
+  }
+  return state.revision ?? "";
+}
+function getPackagesWithInfo(filePath) {
+  const { pins, legacy } = parseResolved(filePath);
+  if (pins.length > MAX_PINS) throw new Error("Package.resolved exceeds the supported number of pins.");
+  const packages = /* @__PURE__ */ new Map();
+  for (const pin of pins) {
+    if (!isRecord(pin)) throw new Error(INVALID_LOCKFILE);
+    if (pin.state !== void 0 && pin.state !== null && !isRecord(pin.state)) throw new Error(INVALID_LOCKFILE);
+    const url = pinString(legacy ? pin.repositoryURL : pin.location) ?? "";
+    const identity = legacy ? identityFromLegacyUrl(url) ?? pinString(pin.package)?.toLowerCase() : pinString(pin.identity)?.toLowerCase();
+    if (!identity || packages.has(identity)) throw new Error(INVALID_LOCKFILE);
+    const state = {
+      version: pinString(pin.state?.version),
+      branch: pinString(pin.state?.branch),
+      revision: pinString(pin.state?.revision)
+    };
+    const kind = legacy ? import_path3.default.isAbsolute(url) ? "localSourceControl" : "remoteSourceControl" : pinString(pin.kind);
+    packages.set(identity, { version: resolveVersion(state), url, state, kind });
+  }
+  return packages;
+}
+function samePin(before, after) {
+  if (typeof before === "string" || typeof after === "string") return before === after;
+  return before.url === after.url && before.kind === after.kind && (before.state?.version ?? before.version) === (after.state?.version ?? after.version) && before.state?.branch === after.state?.branch && before.state?.revision === after.state?.revision;
 }
 function comparePackages(before, after) {
   const removed = [...before.keys()].filter((k) => !after.has(k));
-  const added = [...after.keys()].filter((k) => !before.has(k));
-  const updated = [...after.keys()].filter((k) => before.has(k) && before.get(k) !== after.get(k));
+  const added = [];
+  const updated = [];
+  for (const [identity, current] of after) {
+    const previous = before.get(identity);
+    if (previous === void 0) added.push(identity);
+    else if (!samePin(previous, current)) updated.push(identity);
+  }
   return { removed, added, updated };
 }
-var EXCLUDE_DIRS = /* @__PURE__ */ new Set([".build", "node_modules", ".git", "DerivedData", ".spm-tmp", ".swiftpm"]);
-function walkDirs(rootDir, excludeDir, visit) {
-  const resolvedExclude = excludeDir ? import_path2.default.resolve(excludeDir) : void 0;
-  function scan(dir) {
-    if (resolvedExclude && import_path2.default.resolve(dir) === resolvedExclude) return;
-    let entries;
-    try {
-      entries = import_fs3.default.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    visit(dir, entries);
-    for (const entry of entries) {
-      if (entry.isDirectory() && !EXCLUDE_DIRS.has(entry.name)) {
-        scan(import_path2.default.join(dir, entry.name));
-      }
-    }
-  }
-  scan(rootDir);
-}
-function readTextOrNull(filePath) {
-  try {
-    return import_fs3.default.readFileSync(filePath, "utf8");
-  } catch {
-    return null;
-  }
-}
-function extractBlocks(content, keyword) {
-  const blocks = [];
-  const pattern = new RegExp(`(?<![A-Za-z0-9])\\.${keyword}\\s*\\(`, "g");
-  let match;
-  while ((match = pattern.exec(content)) !== null) {
-    let depth = 1;
-    let i = match.index + match[0].length;
-    let inString = false;
-    let inLineComment = false;
-    let inBlockComment = false;
-    while (i < content.length && depth > 0) {
-      const ch = content[i];
-      const next = content[i + 1];
-      if (inLineComment) {
-        if (ch === "\n") inLineComment = false;
-      } else if (inBlockComment) {
-        if (ch === "*" && next === "/") {
-          inBlockComment = false;
-          i++;
-        }
-      } else if (inString) {
-        if (ch === "\\") i++;
-        else if (ch === '"') inString = false;
-      } else if (ch === "/" && next === "/") {
-        inLineComment = true;
-        i++;
-      } else if (ch === "/" && next === "*") {
-        inBlockComment = true;
-        i++;
-      } else if (ch === '"') {
-        inString = true;
-      } else if (ch === "(") {
-        depth++;
-      } else if (ch === ")") {
-        depth--;
-      }
-      i++;
-    }
-    blocks.push(content.slice(match.index + match[0].length, i - 1));
-  }
-  return blocks;
-}
-function packageRefs(block, kind) {
-  const pattern = new RegExp(`\\.${kind}\\s*\\([^)]*package:\\s*"([^"]+)"`, "g");
-  return [...block.matchAll(pattern)].map(([, pkg]) => pkg.toLowerCase());
-}
-function identityFromUrl(url) {
-  return url.replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).pop().toLowerCase();
-}
-function extractPbxObjectBlocks(content) {
-  const blocks = [];
-  const headerPattern = /\w{24} \/\* [^*]*\*\/ = \{/g;
-  let match;
-  while ((match = headerPattern.exec(content)) !== null) {
-    let depth = 1;
-    let i = match.index + match[0].length;
-    while (i < content.length && depth > 0) {
-      if (content[i] === "{") depth++;
-      else if (content[i] === "}") depth--;
-      i++;
-    }
-    blocks.push(content.slice(match.index, i));
-    headerPattern.lastIndex = i;
-  }
-  return blocks;
-}
-function detectXcodeDevPackages(pbxprojPath) {
-  const content = readTextOrNull(pbxprojPath);
-  if (content === null) return { devRefs: /* @__PURE__ */ new Set(), appRefs: /* @__PURE__ */ new Set() };
-  const remoteRefToIdentity = /* @__PURE__ */ new Map();
-  for (const m of content.matchAll(
-    /(\w{24}) \/\* XCRemoteSwiftPackageReference "[^"]*" \*\/ = \{[^}]*repositoryURL = "([^"]+)"/g
-  )) {
-    remoteRefToIdentity.set(m[1], identityFromUrl(m[2]));
-  }
-  const prodDepToIdentity = /* @__PURE__ */ new Map();
-  for (const m of content.matchAll(
-    /(\w{24}) \/\* \S+ \*\/ = \{\s*isa = XCSwiftPackageProductDependency;\s*(?:package = (\w+) [^;]+;\s*)?productName = [^;]+;/g
-  )) {
-    const identity = m[2] && remoteRefToIdentity.get(m[2]);
-    if (identity) prodDepToIdentity.set(m[1], identity);
-  }
-  const devRefs = /* @__PURE__ */ new Set();
-  const appRefs = /* @__PURE__ */ new Set();
-  for (const block of extractPbxObjectBlocks(content)) {
-    if (!/isa\s*=\s*PBXNativeTarget;/.test(block)) continue;
-    const nameMatch = /name\s*=\s*([^;]+);/.exec(block);
-    const depsMatch = /packageProductDependencies\s*=\s*\(([^)]*)\)/.exec(block);
-    if (!nameMatch || !depsMatch) continue;
-    const rawName = nameMatch[1].trim().replace(/^"|"$/g, "");
-    const isTestTarget = rawName.endsWith("Tests");
-    for (const depId of depsMatch[1].matchAll(/(\w{24})/g)) {
-      const identity = prodDepToIdentity.get(depId[1]);
-      if (identity) {
-        (isTestTarget ? devRefs : appRefs).add(identity);
-      }
-    }
-  }
-  for (const identity of remoteRefToIdentity.values()) {
-    if (!appRefs.has(identity)) devRefs.add(identity);
-  }
-  return { devRefs, appRefs };
-}
-function scanProject(projectRoot, excludeDir) {
-  const scan = { manifests: [], xcodeDevRefs: /* @__PURE__ */ new Set(), xcodeAppRefs: /* @__PURE__ */ new Set() };
-  walkDirs(projectRoot, excludeDir, (dir, entries) => {
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name === "Package.swift") {
-        const content = readTextOrNull(import_path2.default.join(dir, entry.name));
-        if (content !== null) scan.manifests.push(content);
-      } else if (entry.isDirectory() && entry.name.endsWith(".xcodeproj")) {
-        const pbxprojPath = import_path2.default.join(dir, entry.name, "project.pbxproj");
-        if (!import_fs3.default.existsSync(pbxprojPath)) continue;
-        const { devRefs, appRefs } = detectXcodeDevPackages(pbxprojPath);
-        for (const ref of devRefs) scan.xcodeDevRefs.add(ref);
-        for (const ref of appRefs) scan.xcodeAppRefs.add(ref);
-      }
-    }
-  });
-  return scan;
-}
-var APP_TARGET_KEYWORDS = ["target", "executableTarget", "macro"];
-function detectDevPackages(resolvedSet, scan) {
-  const devRefs = new Set(scan.xcodeDevRefs);
-  const appRefs = new Set(scan.xcodeAppRefs);
-  for (const content of scan.manifests) {
-    for (const block of extractBlocks(content, "testTarget")) {
-      for (const ref of packageRefs(block, "product")) devRefs.add(ref);
-    }
-    for (const keyword of APP_TARGET_KEYWORDS) {
-      for (const block of extractBlocks(content, keyword)) {
-        for (const ref of packageRefs(block, "product")) appRefs.add(ref);
-        for (const [, pluginsBlock] of block.matchAll(/plugins\s*:\s*\[([^\]]*)\]/gs)) {
-          for (const ref of packageRefs(pluginsBlock, "plugin")) devRefs.add(ref);
-        }
-      }
-    }
-  }
-  return new Set([...devRefs].filter((ref) => !appRefs.has(ref) && resolvedSet.has(ref)));
-}
-function manifestPackageDeps(content) {
-  const deps = [];
-  for (const block of extractBlocks(content, "package")) {
-    const match = /url:\s*"([^"]+)"/.exec(block);
-    if (match) deps.push(identityFromUrl(match[1]));
-  }
-  return deps;
-}
-function getDirectDependencies(resolvedSet, scan) {
-  const referenced = [...scan.manifests.flatMap(manifestPackageDeps), ...scan.xcodeDevRefs, ...scan.xcodeAppRefs];
-  return new Set(referenced.filter((ref) => resolvedSet.has(ref)));
-}
-function getDependencyEdges(checkoutsDir, resolvedSet) {
-  const edges = /* @__PURE__ */ new Map();
-  let entries;
-  try {
-    entries = import_fs3.default.readdirSync(checkoutsDir, { withFileTypes: true });
-  } catch {
-    return edges;
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const identity = entry.name.toLowerCase();
-    if (!resolvedSet.has(identity)) continue;
-    const content = readTextOrNull(import_path2.default.join(checkoutsDir, entry.name, "Package.swift"));
-    if (content === null) continue;
-    const children = [...new Set(manifestPackageDeps(content))].filter(
-      (child2) => child2 !== identity && resolvedSet.has(child2)
-    );
-    if (children.length > 0) edges.set(identity, children);
-  }
-  return edges;
-}
-function escapeMermaidLabel(label) {
-  return label.replace(/"/g, "'");
-}
-function generateMermaidGraph(afterInfo, directDeps, edges) {
-  const identities = [...afterInfo.keys()].sort();
-  if (identities.length === 0) return "";
-  const nodeId = /* @__PURE__ */ new Map();
-  identities.forEach((identity, index) => nodeId.set(identity, `n${index}`));
-  const lines = ["flowchart TD"];
-  for (const identity of identities) {
-    const version = afterInfo.get(identity).version;
-    const label = version ? `${identity} ${version}` : identity;
-    const tag = directDeps.has(identity) ? ":::direct" : "";
-    lines.push(`  ${nodeId.get(identity)}["${escapeMermaidLabel(label)}"]${tag}`);
-  }
-  for (const identity of identities) {
-    for (const child2 of edges.get(identity) ?? []) {
-      if (nodeId.has(child2)) {
-        lines.push(`  ${nodeId.get(identity)} --> ${nodeId.get(child2)}`);
-      }
-    }
-  }
-  lines.push("  classDef direct fill:#e3f2fd,stroke:#1565c0,stroke-width:2px;");
-  return lines.join("\n");
-}
-function buildDependencyGraph(afterInfo, scan, checkoutsDir) {
-  const resolvedSet = new Set(afterInfo.keys());
-  const directDeps = getDirectDependencies(resolvedSet, scan);
-  const edges = getDependencyEdges(checkoutsDir, resolvedSet);
-  return generateMermaidGraph(afterInfo, directDeps, edges);
+function identityFromLegacyUrl(url) {
+  const repositoryPath = parseRepositoryUrl(url)?.pathname ?? (import_path3.default.isAbsolute(url) ? url : void 0);
+  if (repositoryPath) return import_path3.default.basename(normalizeRepositoryPath(repositoryPath)).toLowerCase() || void 0;
 }
 var HTML_STYLES = `
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 2rem; color: #1d1d1f; }
@@ -20787,7 +20758,10 @@ var HTML_STYLES = `
   .version-arrow { color: #6e6e73; margin: 0 4px; }
   h2 { font-size: 1.2rem; margin-top: 2.5rem; margin-bottom: 0.25rem; }
   .graph-legend { font-size: 0.8rem; color: #6e6e73; margin-bottom: 0.75rem; }
-  pre.mermaid { background: #fff; line-height: 1.4; }
+  .graph { padding: 0; list-style: none; }
+  .graph li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
+  .graph .node { background: #f5f5f7; border-radius: 0.3rem; padding: 0.2rem 0.5rem; overflow-wrap: anywhere; }
+  .graph .direct { background: #e3f2fd; color: #1565c0; }
 `.trim();
 function classifyChanges(compare) {
   const kinds = /* @__PURE__ */ new Map();
@@ -20826,19 +20800,37 @@ function latestCell(identity, latest) {
   const version = latest.get(identity);
   return version ? `<code>${escapeHtml(version)}</code>` : "\u2014";
 }
-function urlCell(identity, url) {
-  if (!/^https?:\/\//i.test(url)) return escapeHtml(identity);
+function urlCell(identity, currentUrl) {
+  const url = currentUrl && shareableRepositoryUrl(currentUrl);
+  if (!url || !/^https?:\/\//.test(url)) return escapeHtml(identity);
   return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(identity)}</a>`;
 }
-function generateHtmlReport(beforeInfo, afterInfo, compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), mermaid = "") {
+function renderGraph(graph, packages) {
+  function node(identity) {
+    const direct = graph.direct.has(identity);
+    const version = packages.get(identity)?.version;
+    const label = version ? `${identity} ${version}` : identity;
+    const shortLabel = label.length > 160 ? `${label.slice(0, 157)}\u2026` : label;
+    return `<span class="node${direct ? " direct" : ""}">${escapeHtml(shortLabel)}</span>`;
+  }
+  const rows = [...packages.keys()].sort().map((identity) => {
+    const children = (graph.edges.get(identity) ?? []).filter((child2) => packages.has(child2));
+    return `<li>${node(identity)}${children.length ? ` <span aria-label="depends on">\u2192</span> ${children.map(node).join(" ")}` : ""}</li>`;
+  });
+  return `<h2>Dependency graph</h2>
+<p class="graph-legend">Inferred from selected project files and compatible checkout manifests. Blue nodes have a matching direct reference. Missing links and highlights indicate unknown relationships. Full package names and versions are listed above.</p>
+<ul class="graph">
+${rows.join("\n")}
+</ul>`;
+}
+function generateHtmlReport(beforeInfo, afterInfo, compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), graph) {
   const allIdentities = [.../* @__PURE__ */ new Set([...beforeInfo.keys(), ...afterInfo.keys()])].sort();
   const changes = classifyChanges(compare);
   const rows = allIdentities.map((identity) => {
-    const info2 = afterInfo.get(identity) ?? beforeInfo.get(identity);
     const kind = changes.get(identity);
     return [
       `<tr${rowClass(kind)}>`,
-      `  <td>${urlCell(identity, info2.url)}</td>`,
+      `  <td>${urlCell(identity, afterInfo.get(identity)?.url)}</td>`,
       `  <td><code>${versionCell(identity, beforeInfo, afterInfo, kind)}</code></td>`,
       `  <td>${latestCell(identity, latest)}</td>`,
       `  <td>${typeBadge(identity, devPackages)}</td>`,
@@ -20851,23 +20843,15 @@ function generateHtmlReport(beforeInfo, afterInfo, compare, devPackages = /* @__
   const removed = compare.removed.length;
   const updated = compare.updated.length;
   const generated = (/* @__PURE__ */ new Date()).toUTCString();
-  const mermaidScript = mermaid ? `<script type="module">
-import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
-mermaid.initialize({ startOnLoad: true });
-</script>` : "";
-  const graphSection = mermaid ? `<h2>Dependency graph</h2>
-<div class="graph-legend">Highlighted nodes are your direct dependencies; the rest are pulled in transitively.</div>
-<pre class="mermaid">
-${escapeHtml(mermaid)}
-</pre>` : "";
+  const graphSection = graph ? renderGraph(graph, afterInfo) : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
 <title>Swift Package Dependencies</title>
 <style>${HTML_STYLES}</style>
-${mermaidScript}
 </head>
 <body>
 <h1>Swift Package Dependencies</h1>
@@ -20899,34 +20883,70 @@ ${graphSection}
 function escapeHtml(str) {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-function normalizeGitUrl(url) {
-  const scpMatch = /^([\w.-]+)@([\w.-]+):(.+)$/.exec(url);
-  return scpMatch ? `ssh://${scpMatch[1]}@${scpMatch[2]}/${scpMatch[3]}` : url;
-}
-function buildPurl(identity, version, url) {
-  const versionSuffix = version ? `@${encodeURIComponent(version)}` : "";
+function parseRepositoryUrl(location) {
+  if (/[\p{Cc}]/u.test(location)) return void 0;
+  const scp = /^([\w.-]+)@([\w.-]+|\[[0-9a-f:]+\]):([^?#]+)$/i.exec(location);
+  const url = scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3].replace(/^\//, "")}` : location;
+  if (!/^(?:https?|ssh|git):\/\//i.test(url)) return void 0;
   try {
-    const parsed = new URL(normalizeGitUrl(url));
-    const host = parsed.hostname;
-    const pathParts = parsed.pathname.replace(/^\/|\.git$/g, "").split("/").filter(Boolean);
-    if (pathParts.length >= 2) {
-      const namespace = [host, ...pathParts.slice(0, -1)].join("/");
-      const name = pathParts[pathParts.length - 1];
-      return `pkg:swift/${namespace}/${name}${versionSuffix}`;
-    }
+    const parsed = new URL(url);
+    return parsed.hostname ? parsed : void 0;
   } catch {
+    return void 0;
   }
-  return `pkg:swift/${identity}${versionSuffix}`;
+}
+function shareableRepositoryUrl(location) {
+  const parsed = parseRepositoryUrl(location);
+  if (!parsed) return void 0;
+  parsed.username = "";
+  parsed.password = "";
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.href;
+}
+function normalizeRepositoryPath(pathname) {
+  return pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+}
+function repositoryGraphKey(location) {
+  const parsed = parseRepositoryUrl(location);
+  if (!parsed) return void 0;
+  const authority = `${parsed.username ? `${parsed.username}@` : ""}${parsed.host.toLowerCase()}`;
+  return `${parsed.protocol}//${authority}${normalizeRepositoryPath(parsed.pathname)}${parsed.search}${parsed.hash}`;
+}
+function encodePurlPart(part) {
+  return encodeURIComponent(part).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%3A/g, ":");
+}
+function buildPurl(version, url) {
+  const source = parseRepositoryUrl(url);
+  if (!source || source.port || source.search || source.hash) return void 0;
+  try {
+    const repositoryPath = source.pathname.replace(/\/+$/, "").slice(1);
+    const segments = repositoryPath.split("/").map(decodeURIComponent);
+    if (segments.length < 2 || segments.some((segment) => !segment || segment.includes("/"))) return void 0;
+    const name = segments.pop().replace(/\.git$/, "");
+    if (!name) return void 0;
+    const coordinate = [source.hostname.toLowerCase(), ...segments, name].map(encodePurlPart).join("/");
+    return `pkg:swift/${coordinate}${version ? `@${encodePurlPart(version)}` : ""}`;
+  } catch {
+    return void 0;
+  }
 }
 function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
-  const components = [...afterInfo.entries()].map(([identity, info2]) => ({
-    type: "library",
-    name: identity,
-    version: info2.version,
-    scope: devPackages.has(identity) ? "excluded" : "required",
-    purl: buildPurl(identity, info2.version, info2.url),
-    ...info2.url ? { externalReferences: [{ type: "vcs", url: info2.url }] } : {}
-  }));
+  const components = [...afterInfo.entries()].map(([identity, info2]) => {
+    const version = info2.state ? info2.state.version : info2.version;
+    const { branch, revision } = info2.state ?? {};
+    const url = shareableRepositoryUrl(info2.url);
+    return {
+      type: "library",
+      name: identity,
+      version: version || void 0,
+      scope: devPackages.has(identity) ? "excluded" : "required",
+      purl: info2.kind === "registry" ? void 0 : buildPurl(version, info2.url),
+      ...url ? { externalReferences: [{ type: "vcs", url }] } : {},
+      ...revision ? { pedigree: { commits: [{ uid: revision }] } } : {},
+      ...branch ? { properties: [{ name: "xcode-packages-update:swiftpm:branch", value: branch }] } : {}
+    };
+  });
   const sbom = {
     bomFormat: "CycloneDX",
     specVersion: "1.6",
@@ -20941,131 +20961,529 @@ function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
   return JSON.stringify(sbom, null, 2);
 }
 
-// src/main.ts
-function findSharedScheme(workspaceFile, scheme) {
-  const schemeFilename = `${scheme}.xcscheme`;
-  const workspaceSchemePath = import_path3.default.join(workspaceFile, "xcshareddata", "xcschemes", schemeFilename);
-  if (import_fs4.default.existsSync(workspaceSchemePath)) return workspaceSchemePath;
-  const contentsPath = import_path3.default.join(workspaceFile, "contents.xcworkspacedata");
-  if (!import_fs4.default.existsSync(contentsPath)) return null;
-  const contents = import_fs4.default.readFileSync(contentsPath, "utf8");
-  const workspaceDir = import_path3.default.dirname(workspaceFile);
-  for (const [, ref] of contents.matchAll(/location\s*=\s*"(?:container|group):([^"]+)"/g)) {
-    const projectSchemePath = import_path3.default.join(workspaceDir, ref, "xcshareddata", "xcschemes", schemeFilename);
-    if (import_fs4.default.existsSync(projectSchemePath)) return projectSchemePath;
+// src/report-graph.ts
+var MAX_PROJECT_BYTES = 2 * 1024 * 1024;
+var MAX_MANIFEST_BYTES = 256 * 1024;
+var MAX_METADATA_BYTES = 8 * 1024 * 1024;
+var MAX_METADATA_FILES = 256;
+var MAX_TOKENS = 15e4;
+var MAX_EDGES = 4096;
+function readMetadata(root, file, limit, budget) {
+  if (budget.files <= 0 || budget.bytes <= 0) return void 0;
+  budget.files--;
+  try {
+    const target = safePath(root, file, "file");
+    const size = import_node_fs.default.lstatSync(target).size;
+    if (size > limit || size >= budget.bytes) return void 0;
+    budget.bytes -= size + 1;
+    return readRegularText(target, size);
+  } catch {
+    return void 0;
   }
-  return null;
+}
+function lex(content, dialect) {
+  const tokens = [];
+  const word = dialect === "pbx" ? /[\w.$/+<>-]/ : /[\w]/;
+  let position = 0;
+  while (position < content.length) {
+    if (tokens.length === MAX_TOKENS) return void 0;
+    const character = content[position++];
+    const next = content[position];
+    if (/\s/.test(character)) continue;
+    if (character === "/" && next === "/") {
+      while (position < content.length && !/[\r\n]/.test(content[position])) position++;
+      continue;
+    }
+    if (character === "/" && next === "*") {
+      position++;
+      let depth = 1;
+      while (depth > 0 && position < content.length) {
+        if (content.startsWith("/*", position) && dialect === "swift") {
+          depth++;
+          position += 2;
+        } else if (content.startsWith("*/", position)) {
+          depth--;
+          position += 2;
+        } else {
+          position++;
+        }
+      }
+      if (depth !== 0) return void 0;
+      continue;
+    }
+    if (dialect === "swift" && (character === "/" || character === "#" && /["#]/.test(next ?? ""))) {
+      return void 0;
+    }
+    if (character === '"') {
+      if (dialect === "swift" && content.startsWith('""', position)) return void 0;
+      const start = position;
+      let escaped = false;
+      while (position < content.length && content[position] !== '"') {
+        if (content[position] === "\\") {
+          if (dialect === "swift" && content[position + 1] === "(") return void 0;
+          escaped = true;
+          position++;
+        }
+        position++;
+      }
+      if (position >= content.length) return void 0;
+      tokens.push({ kind: "string", value: content.slice(start, position++), escaped });
+    } else if (word.test(character)) {
+      const start = position - 1;
+      while (position < content.length && word.test(content[position])) position++;
+      tokens.push({ kind: "word", value: content.slice(start, position) });
+    } else {
+      tokens.push({ kind: "punctuation", value: character });
+    }
+  }
+  return tokens;
+}
+function parsePbxProject(content) {
+  const tokens = lex(content, "pbx");
+  if (!tokens) return void 0;
+  const input = tokens;
+  let position = 0;
+  function consume(symbol) {
+    const token = input[position];
+    if (token?.kind !== "punctuation" || token.value !== symbol) return false;
+    position++;
+    return true;
+  }
+  function readValue(depth) {
+    if (depth > 48) throw new Error("Project metadata nested too deeply");
+    if (consume("{")) {
+      const dictionary = /* @__PURE__ */ new Map();
+      while (!consume("}")) {
+        const key = input[position++];
+        if (!key || key.kind === "punctuation" || !consume("=") || dictionary.has(key.value)) {
+          throw new Error("Invalid project field");
+        }
+        dictionary.set(key.value, readValue(depth + 1));
+        if (!consume(";")) throw new Error("Invalid project field");
+      }
+      return dictionary;
+    }
+    if (consume("(")) {
+      const array = [];
+      while (!consume(")")) {
+        array.push(readValue(depth + 1));
+        if (!consume(",")) {
+          if (!consume(")")) throw new Error("Invalid project list");
+          break;
+        }
+      }
+      return array;
+    }
+    const value = input[position++];
+    if (!value || value.kind === "punctuation") throw new Error("Invalid project value");
+    return value.escaped ? value.value.replace(/\\(["\\])/g, "$1") : value.value;
+  }
+  try {
+    const root = readValue(0);
+    return position === input.length && root instanceof Map ? root : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function projectObject(objects, reference) {
+  const object = typeof reference === "string" ? objects.get(reference) : void 0;
+  return object instanceof Map ? object : void 0;
+}
+function collectProjectReferences(root, scan) {
+  const objects = root.get("objects");
+  if (!(objects instanceof Map)) return false;
+  const project = projectObject(objects, root.get("rootObject"));
+  if (project?.get("isa") !== "PBXProject") return false;
+  const refs = project.get("packageReferences");
+  const targets = project.get("targets");
+  if (refs !== void 0 && !Array.isArray(refs) || targets !== void 0 && !Array.isArray(targets))
+    return false;
+  const sourceByReference = /* @__PURE__ */ new Map();
+  let complete = true;
+  for (const reference of refs ?? []) {
+    const record = projectObject(objects, reference);
+    const location = record?.get("repositoryURL");
+    const source = typeof location === "string" ? repositoryGraphKey(location) : void 0;
+    if (record?.get("isa") !== "XCRemoteSwiftPackageReference" || !source) {
+      complete = false;
+      continue;
+    }
+    scan.direct.add(source);
+    sourceByReference.set(reference, source);
+  }
+  for (const target of targets ?? []) {
+    const record = projectObject(objects, target);
+    if (record?.get("isa") !== "PBXNativeTarget") continue;
+    const dependencies = record.get("packageProductDependencies");
+    if (!Array.isArray(dependencies)) continue;
+    const productType = record.get("productType");
+    const matches = productType === "com.apple.product-type.bundle.unit-test" || productType === "com.apple.product-type.bundle.ui-testing" ? scan.development : scan.application;
+    for (const dependency of dependencies) {
+      const product = projectObject(objects, dependency);
+      if (product?.get("isa") !== "XCSwiftPackageProductDependency") continue;
+      const reference = product.get("package");
+      const source = reference === void 0 ? void 0 : sourceByReference.get(reference);
+      if (source) matches.add(source);
+    }
+  }
+  return complete;
+}
+function scanSelectedProjects(root, projectFiles) {
+  const scan = {
+    direct: /* @__PURE__ */ new Set(),
+    development: /* @__PURE__ */ new Set(),
+    application: /* @__PURE__ */ new Set(),
+    complete: projectFiles.length > 0
+  };
+  const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
+  for (const project of new Set(projectFiles)) {
+    if (budget.files <= 0 || budget.bytes <= 0) {
+      scan.complete = false;
+      break;
+    }
+    const content = readMetadata(root, import_node_path.default.join(project, "project.pbxproj"), MAX_PROJECT_BYTES, budget);
+    const projectInfo = content === void 0 ? void 0 : parsePbxProject(content);
+    if (!projectInfo || !collectProjectReferences(projectInfo, scan)) scan.complete = false;
+  }
+  return scan;
+}
+function detectDevPackages(packages, scan) {
+  const development = /* @__PURE__ */ new Set();
+  if (!scan.complete) return development;
+  for (const [identity, { url }] of packages) {
+    const source = repositoryGraphKey(url);
+    if (source && scan.development.has(source) && !scan.application.has(source)) development.add(identity);
+  }
+  return development;
+}
+function manifestSources(content) {
+  const tokens = lex(content, "swift");
+  if (!tokens) return [];
+  const sources = [];
+  const punctuation = (position, value) => tokens[position]?.kind === "punctuation" && tokens[position].value === value;
+  const word = (position, value) => tokens[position]?.kind === "word" && tokens[position].value === value;
+  const calls = [];
+  let parenthesisDepth = 0;
+  for (let index = 0; index < tokens.length; index++) {
+    if (punctuation(index, "(")) {
+      parenthesisDepth++;
+      if (word(index - 1, "package") && punctuation(index - 2, ".")) {
+        calls.push({ depth: parenthesisDepth });
+      }
+    } else if (punctuation(index, ")")) {
+      const call = calls.at(-1);
+      if (call?.depth === parenthesisDepth) {
+        if (call.source && !call.ambiguous) sources.push(call.source);
+        calls.pop();
+      }
+      if (--parenthesisDepth < 0) return [];
+    } else if (word(index, "url") && punctuation(index + 1, ":") && (punctuation(index - 1, "(") || punctuation(index - 1, ",")) && (punctuation(index + 3, ")") || punctuation(index + 3, ","))) {
+      const call = calls.at(-1);
+      const literal = tokens[index + 2];
+      if (call?.depth === parenthesisDepth && literal?.kind === "string" && !literal.escaped) {
+        const source = repositoryGraphKey(literal.value);
+        if (call.source !== void 0) call.ambiguous = true;
+        call.source = source;
+      }
+    }
+  }
+  return parenthesisDepth === 0 ? sources : [];
+}
+function workspaceDependencies(content) {
+  try {
+    const data = JSON.parse(content);
+    const dependencies = data?.object?.dependencies;
+    return Array.isArray(dependencies) && dependencies.length <= MAX_METADATA_FILES ? dependencies.filter((value) => value !== null && typeof value === "object") : [];
+  } catch {
+    return [];
+  }
+}
+function usesOnlyBaseManifest(directory) {
+  const entries = import_node_fs.default.opendirSync(directory);
+  try {
+    for (let index = 0; index < 1024; index++) {
+      const entry = entries.readSync();
+      if (!entry) return true;
+      if (/^Package@swift-.*\.swift$/i.test(entry.name)) return false;
+    }
+    return false;
+  } finally {
+    entries.closeSync();
+  }
+}
+function resolvedSources(packages) {
+  const sources = /* @__PURE__ */ new Map();
+  for (const [identity, { url }] of packages) {
+    const source = repositoryGraphKey(url);
+    if (source) sources.set(source, sources.has(source) ? void 0 : identity);
+  }
+  return sources;
+}
+function buildDependencyGraph(packages, scan, checkoutsDir) {
+  if (!packages.size) return void 0;
+  const sources = resolvedSources(packages);
+  const direct = /* @__PURE__ */ new Set();
+  for (const source of scan.direct) {
+    const identity = sources.get(source);
+    if (identity) direct.add(identity);
+  }
+  const edges = /* @__PURE__ */ new Map();
+  const root = import_node_path.default.dirname(checkoutsDir);
+  const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
+  const content = readMetadata(root, import_node_path.default.join(root, "workspace-state.json"), MAX_PROJECT_BYTES, budget);
+  if (!content) return { direct, edges };
+  const seen = /* @__PURE__ */ new Set();
+  let edgeCount = 0;
+  for (const dependency of workspaceDependencies(content)) {
+    const { packageRef, state, subpath } = dependency;
+    const identity = packageRef?.identity;
+    const location = packageRef?.location;
+    if (typeof identity !== "string" || typeof location !== "string" || typeof subpath !== "string" || import_node_path.default.basename(subpath) !== subpath || subpath === "." || subpath === ".." || state?.name !== "sourceControlCheckout" && state?.name !== "checkout")
+      continue;
+    const packageInfo = packages.get(identity);
+    const source = repositoryGraphKey(location);
+    const revision = packageInfo?.state?.revision;
+    if (!source || sources.get(source) !== identity || !revision || revision !== state.checkoutState?.revision) {
+      continue;
+    }
+    if (seen.has(identity)) {
+      edges.delete(identity);
+      continue;
+    }
+    seen.add(identity);
+    try {
+      const directory = safePath(root, import_node_path.default.join(checkoutsDir, subpath), "directory");
+      if (!usesOnlyBaseManifest(directory)) continue;
+      const manifest = readMetadata(root, import_node_path.default.join(directory, "Package.swift"), MAX_MANIFEST_BYTES, budget);
+      if (!manifest) continue;
+      const children = /* @__PURE__ */ new Set();
+      for (const reference of manifestSources(manifest)) {
+        if (edgeCount >= MAX_EDGES) break;
+        const child2 = sources.get(reference);
+        if (child2 && child2 !== identity && !children.has(child2)) {
+          children.add(child2);
+          edgeCount++;
+        }
+      }
+      if (children.size) edges.set(identity, [...children]);
+    } catch {
+    }
+  }
+  return { direct, edges };
+}
+
+// src/temp-dir.ts
+var import_fs3 = __toESM(require("fs"), 1);
+var import_path4 = __toESM(require("path"), 1);
+function createOwnedDirectory(root, base) {
+  const target = safePath(root, import_path4.default.resolve(root, base), "directory", true);
+  import_fs3.default.mkdirSync(import_path4.default.dirname(target), { recursive: true });
+  safePath(root, import_path4.default.resolve(root, base), "directory", true);
+  const directory = import_fs3.default.mkdtempSync(`${target}-`);
+  const stat2 = import_fs3.default.lstatSync(directory);
+  return { root: import_fs3.default.realpathSync(root), directory, device: stat2.dev, inode: stat2.ino };
+}
+function existingOwnedDirectory(owned) {
+  const directory = safePath(owned.root, owned.directory, "directory", true);
+  const stat2 = statIfPresent(directory);
+  if (!stat2) return;
+  if (stat2.dev !== owned.device || stat2.ino !== owned.inode) {
+    throw new Error("Temporary directory no longer belongs to this invocation.");
+  }
+  return directory;
+}
+function removeOwnedDirectory(owned) {
+  const directory = existingOwnedDirectory(owned);
+  if (directory) import_fs3.default.rmSync(directory, { recursive: true, force: true });
+}
+
+// src/main.ts
+var COMMAND_FILE_VARIABLES = ["GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"];
+function reportOutput(input, workspace, runnerTemp) {
+  if (!input) return;
+  const file = import_path5.default.resolve(workspace, input);
+  for (const root of runnerTemp ? [workspace, runnerTemp] : [workspace]) {
+    const canonical = import_fs4.default.realpathSync(root);
+    const anchor = isInside(root, file) ? root : canonical;
+    if (isInside(anchor, file)) {
+      return { input, root: canonical, file: safePath(anchor, file, "file", true) };
+    }
+  }
+  throw new Error("Report output must be inside the checkout or RUNNER_TEMP.");
+}
+function publishReport(output, name, content) {
+  writeReport(output.root, output.file, content);
+  setOutput(name, output.input);
+  info(`Report written: ${logText(output.input)}`);
+}
+function validateDistinctOutputs(outputs, lockfile) {
+  const destinations = /* @__PURE__ */ new Set([lockfile.toLowerCase()]);
+  for (const variable of COMMAND_FILE_VARIABLES) {
+    const file = process.env[variable];
+    if (file) {
+      destinations.add(import_path5.default.join(import_fs4.default.realpathSync.native(import_path5.default.dirname(file)), import_path5.default.basename(file)).toLowerCase());
+      if (statIfPresent(file)) destinations.add(import_fs4.default.realpathSync.native(file).toLowerCase());
+    }
+  }
+  for (const output of outputs) {
+    if (!output) continue;
+    const destination = output.file.toLowerCase();
+    if (destinations.has(destination)) {
+      throw new Error("Each report needs its own path separate from Package.resolved and runner command files.");
+    }
+    destinations.add(destination);
+  }
 }
 function parseDevPackages(input) {
   return new Set(
-    input.split(/[\n,]/).map((s) => s.trim().toLowerCase()).filter(Boolean)
+    input.split(/[\n,]/).map((item) => item.trim().toLowerCase()).filter(Boolean)
   );
 }
-function writeToPath(filePath, content) {
-  const dir = import_path3.default.dirname(import_path3.default.resolve(filePath));
-  import_fs4.default.mkdirSync(dir, { recursive: true });
-  import_fs4.default.writeFileSync(filePath, content, "utf8");
+function visibleText(value) {
+  return value.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (character) => `\\u{${character.codePointAt(0).toString(16)}}`
+  );
+}
+function logText(value) {
+  return visibleText(value).replaceAll("##[", "\\u{23}#[");
+}
+function markdownField(value) {
+  const text = visibleText(value);
+  if (!text.trim()) return "\u2014";
+  let length = 1;
+  for (const run2 of text.matchAll(/`+/g)) length = Math.max(length, run2[0].length + 1);
+  const fence = "`".repeat(length);
+  return `${fence} ${text} ${fence}`;
+}
+function summarizeChanges(before, after, diff) {
+  const lines = [];
+  const total = diff.removed.length + diff.added.length + diff.updated.length;
+  let bytes = 0;
+  for (const kind of ["removed", "added", "updated"]) {
+    for (const identity of diff[kind]) {
+      const previous = before.get(identity)?.version;
+      const current = after.get(identity)?.version;
+      const version = previous !== void 0 && current !== void 0 ? `${markdownField(previous)} \u2192 ${markdownField(current)}${previous === current ? " (repository or revision changed)" : ""}` : markdownField(previous ?? current ?? "");
+      const line = `- ${kind}: ${kind === "added" ? "  " : ""}${markdownField(identity)}: ${version}`;
+      bytes += Buffer.byteLength(line) + 1;
+      if (bytes > 64 * 1024) return [...lines, `- \u2026 ${total - lines.length} more package changes`];
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+function xcodeLogger() {
+  const decoder = new import_string_decoder.StringDecoder("utf8");
+  let pending = "";
+  const log = (line) => info(`[xcodebuild] ${logText(line)}`);
+  return {
+    write(chunk) {
+      const lines = (pending + decoder.write(chunk)).split("\n");
+      pending = lines.pop();
+      for (const line of lines) log(line.replace(/\r$/, ""));
+      if (pending.length >= 4096) {
+        log(pending);
+        pending = "";
+      }
+    },
+    finish() {
+      const last = pending + decoder.end();
+      if (last) log(last);
+    }
+  };
 }
 async function run() {
-  const projectFile = getInput("project_file");
-  const workspaceFile = getInput("workspace_file");
+  const projectInput = getInput("project_file");
+  const workspaceInput = getInput("workspace_file");
   const scheme = getInput("scheme");
-  const tempDir = getInput("temporary_packages_dir_path");
-  const htmlReportPath = getInput("html_report_path");
-  const sbomPath = getInput("sbom_path");
-  const devPackagesInput = getInput("development_packages").trim();
-  if (!projectFile && !workspaceFile) {
-    throw new Error("Either project_file or workspace_file must be provided.");
-  }
-  if (projectFile && workspaceFile) {
+  if (!projectInput && !workspaceInput) throw new Error("Either project_file or workspace_file must be provided.");
+  if (projectInput && workspaceInput)
     throw new Error("Only one of project_file or workspace_file can be provided, not both.");
+  if (workspaceInput && !scheme) {
+    throw new Error("scheme is required when using workspace_file. Select a shared scheme in Xcode.");
   }
-  if (workspaceFile && !scheme) {
-    throw new Error(
-      'scheme is required when using workspace_file. Add the scheme input to your workflow. The scheme must be marked as shared in Xcode (Product \u2192 Scheme \u2192 Manage Schemes \u2192 check "Shared").'
-    );
+  if (workspaceInput && (hasControlCharacters(scheme) || /[/\\]/.test(scheme))) {
+    throw new Error("The shared scheme must be a name without path separators or control characters.");
   }
-  if (scheme && !workspaceFile) {
+  if (scheme && !workspaceInput)
     warning("scheme input is ignored when project_file is used without workspace_file.");
-  }
-  if (workspaceFile && !findSharedScheme(workspaceFile, scheme)) {
+  const root = import_fs4.default.realpathSync(process.cwd());
+  const container = safePath(root, import_path5.default.resolve(root, projectInput || workspaceInput), "directory");
+  const { projects, complete } = workspaceInput ? workspaceProjects(root, container) : { projects: [container], complete: true };
+  if (workspaceInput && !hasSharedScheme(root, [container, ...projects], scheme)) {
     throw new Error(
-      `Scheme "${scheme}" was not found in "${workspaceFile}" or any referenced project. Make sure the scheme exists and is marked as shared in Xcode (Product \u2192 Scheme \u2192 Manage Schemes \u2192 check "Shared").`
+      "Scheme was not found in the workspace or its referenced projects. Mark the scheme as shared in Xcode."
     );
   }
-  const packageResolved = workspaceFile ? `${workspaceFile}/xcshareddata/swiftpm/Package.resolved` : `${projectFile}/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`;
-  const snapshotDir = process.env.RUNNER_TEMP || import_os3.default.tmpdir();
-  const currentPackage = import_path3.default.join(snapshotDir, "CurrentPackage.resolved");
-  const safeTempDir = resolveSafeTempDir(tempDir);
-  import_fs4.default.rmSync(safeTempDir, { recursive: true, force: true });
-  saveState("temp_dir", safeTempDir);
-  saveState("current_package", currentPackage);
-  saveState("package_resolved_path", packageResolved);
-  const hadExistingResolved = import_fs4.default.existsSync(packageResolved);
-  if (hadExistingResolved) {
-    import_fs4.default.renameSync(packageResolved, currentPackage);
+  const packageResolved = safePath(
+    root,
+    import_path5.default.join(
+      container,
+      ...workspaceInput ? [] : ["project.xcworkspace"],
+      "xcshareddata",
+      "swiftpm",
+      "Package.resolved"
+    ),
+    "file",
+    true
+  );
+  const runnerTemp = process.env.RUNNER_TEMP;
+  const html = reportOutput(getInput("html_report_path"), root, runnerTemp);
+  const sbom = reportOutput(getInput("sbom_path"), root, runnerTemp);
+  if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
+  const devPackages = parseDevPackages(getInput("development_packages"));
+  const original = statIfPresent(packageResolved);
+  const before = original ? getPackagesWithInfo(packageResolved) : /* @__PURE__ */ new Map();
+  const scratch = createOwnedDirectory(root, getInput("temporary_packages_dir_path") || ".spm-tmp");
+  saveState("scratch_directory", JSON.stringify(scratch));
+  const backup = original ? createOwnedDirectory(runnerTemp || import_os3.default.tmpdir(), "xcode-packages-snapshot") : void 0;
+  if (backup) {
+    saveState("snapshot_directory", JSON.stringify(backup));
+    saveState("workspace_root", root);
+    saveState("package_resolved_path", packageResolved);
+    import_fs4.default.renameSync(safePath(root, packageResolved, "file"), import_path5.default.join(backup.directory, "Package.resolved"));
   }
-  import_fs4.default.mkdirSync(safeTempDir, { recursive: true });
-  const xcodebuildArgs = [
-    ...workspaceFile ? ["-workspace", workspaceFile, "-scheme", scheme] : ["-project", projectFile],
-    "-resolvePackageDependencies",
-    "-disablePackageRepositoryCache",
-    "-clonedSourcePackagesDirPath",
-    safeTempDir
-  ];
-  await exec("xcodebuild", xcodebuildArgs);
-  const beforeInfo = hadExistingResolved ? getPackagesWithInfo(currentPackage) : /* @__PURE__ */ new Map();
-  const afterInfo = getPackagesWithInfo(packageResolved);
-  const before = toVersionMap(beforeInfo);
-  const after = toVersionMap(afterInfo);
+  const stdout = xcodeLogger();
+  const stderr = xcodeLogger();
+  try {
+    await exec(
+      "xcodebuild",
+      [
+        ...workspaceInput ? ["-workspace", container, "-scheme", scheme] : ["-project", container],
+        "-resolvePackageDependencies",
+        "-disablePackageRepositoryCache",
+        "-clonedSourcePackagesDirPath",
+        scratch.directory
+      ],
+      { silent: true, listeners: { stdout: stdout.write, stderr: stderr.write } }
+    );
+  } finally {
+    stdout.finish();
+    stderr.finish();
+  }
+  const after = getPackagesWithInfo(safePath(root, packageResolved, "file"));
   const diff = comparePackages(before, after);
-  const { removed, added, updated } = diff;
-  if (htmlReportPath || sbomPath) {
-    const projectRoot = import_path3.default.resolve(import_path3.default.dirname(projectFile || workspaceFile));
-    let scan;
-    const getScan = () => scan ??= scanProject(projectRoot, safeTempDir);
-    const devPackages = devPackagesInput ? parseDevPackages(devPackagesInput) : detectDevPackages(new Set(afterInfo.keys()), getScan());
-    if (htmlReportPath) {
-      const runGit = async (command, args) => {
-        const { stdout } = await getExecOutput(command, args, {
-          silent: true,
-          // Fail fast instead of hanging on a credential prompt for a private/moved repo.
-          env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
-        });
-        return stdout;
-      };
-      const latest = await getLatestVersions(afterInfo, runGit);
-      const mermaid = buildDependencyGraph(afterInfo, getScan(), import_path3.default.join(safeTempDir, "checkouts"));
-      const html = generateHtmlReport(beforeInfo, afterInfo, diff, devPackages, latest, mermaid);
-      writeToPath(htmlReportPath, html);
-      setOutput("html_report_path", htmlReportPath);
-      info(`HTML dependency report written to ${htmlReportPath}`);
-    }
-    if (sbomPath) {
-      const sbom = generateSbom(afterInfo, devPackages);
-      writeToPath(sbomPath, sbom);
-      setOutput("sbom_path", sbomPath);
-      info(`CycloneDX SBOM written to ${sbomPath}`);
-    }
+  if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
+  if (html) {
+    const scan = scanSelectedProjects(root, projects);
+    const htmlDevPackages = devPackages.size || !complete ? devPackages : detectDevPackages(after, scan);
+    const latest = await getLatestVersions(after);
+    const directory = existingOwnedDirectory(scratch);
+    const graph = directory ? buildDependencyGraph(after, scan, import_path5.default.join(directory, "checkouts")) : void 0;
+    publishReport(
+      html,
+      "html_report_path",
+      generateHtmlReport(before, after, diff, htmlDevPackages, latest, graph)
+    );
   }
-  import_fs4.default.rmSync(resolveSafeTempDir(safeTempDir), { recursive: true, force: true });
-  import_fs4.default.rmSync(currentPackage, { force: true });
-  if (removed.length === 0 && added.length === 0 && updated.length === 0) {
-    info("Dependencies up to date");
-    setOutput("dependenciesChanged", "false");
-    setOutput("summary", "");
-    return;
-  }
-  const lines = [
-    ...removed.map((k) => `- removed: ${k}: ${before.get(k)}`),
-    ...added.map((k) => `- added:   ${k}: ${after.get(k)}`),
-    ...updated.map((k) => `- updated: ${k}: ${before.get(k)} \u2192 ${after.get(k)}`)
-  ];
-  const summary2 = lines.join("\n");
-  info(`Dependencies changed:
-${summary2}`);
-  setOutput("dependenciesChanged", "true");
-  setOutput("summary", summary2);
+  removeOwnedDirectory(scratch);
+  if (backup) removeOwnedDirectory(backup);
+  const lines = summarizeChanges(before, after, diff);
+  info(lines.length ? "Dependencies changed:" : "Dependencies up to date");
+  for (const line of lines) info(`[dependencies] ${logText(line)}`);
+  setOutput("dependenciesChanged", lines.length ? "true" : "false");
+  setOutput("summary", lines.join("\n"));
 }
 
 // src/main.entry.ts

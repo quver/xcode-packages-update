@@ -1,54 +1,25 @@
-import type { Dirent } from 'fs';
 import { vi, beforeEach, describe, test, expect } from 'vitest';
 import { version as packageVersion } from '../package.json';
 import { comparePackages } from '../src/packages.js';
 import type {
     getPackagesWithInfo as GetPackagesWithInfoFn,
     generateHtmlReport as GenerateHtmlReportFn,
-    generateSbom as GenerateSbomFn,
-    detectXcodeDevPackages as DetectXcodeDevPackagesFn
+    generateSbom as GenerateSbomFn
 } from '../src/packages.js';
 
 let mockReadFileSync: ReturnType<typeof vi.fn>;
-let mockReaddirSync: ReturnType<typeof vi.fn>;
-let mockExistsSync: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
     mockReadFileSync = vi.fn();
-    mockReaddirSync = vi.fn().mockReturnValue([]);
-    mockExistsSync = vi.fn().mockReturnValue(false);
     vi.resetModules();
 
-    vi.doMock('fs', () => ({
-        default: {
-            readFileSync: mockReadFileSync,
-            readdirSync: mockReaddirSync,
-            existsSync: mockExistsSync
-        }
-    }));
+    vi.doMock('../src/safe-files.js', () => ({ readRegularText: mockReadFileSync }));
 });
 
 /** Version parsing as main.ts consumes it: getPackagesWithInfo projected through toVersionMap. */
 async function loadGetPackages(): Promise<(filePath: string) => Map<string, string>> {
     const { getPackagesWithInfo, toVersionMap } = await import('../src/packages.js');
     return (filePath) => toVersionMap(getPackagesWithInfo(filePath));
-}
-
-/** Dev-package detection as main.ts wires it: resolved identities plus a single project scan. */
-async function loadDetectDevPackages(): Promise<
-    (resolvedPath: string, projectRoot: string, excludeDir?: string) => Set<string>
-> {
-    const { detectDevPackages, getPackagesWithInfo, scanProject } = await import('../src/packages.js');
-    return (resolvedPath, projectRoot, excludeDir) =>
-        detectDevPackages(new Set(getPackagesWithInfo(resolvedPath).keys()), scanProject(projectRoot, excludeDir));
-}
-
-async function loadGetDirectDependencies(): Promise<
-    (resolvedSet: Set<string>, projectRoot: string, excludeDir?: string) => Set<string>
-> {
-    const { getDirectDependencies, scanProject } = await import('../src/packages.js');
-    return (resolvedSet, projectRoot, excludeDir) =>
-        getDirectDependencies(resolvedSet, scanProject(projectRoot, excludeDir));
 }
 
 async function loadGetPackagesWithInfo(): Promise<typeof GetPackagesWithInfoFn> {
@@ -66,18 +37,12 @@ async function loadGenerateSbom(): Promise<typeof GenerateSbomFn> {
     return generateSbom;
 }
 
-async function loadSelectLatestStableVersion(): Promise<typeof import('../src/packages.js').selectLatestStableVersion> {
-    const { selectLatestStableVersion } = await import('../src/packages.js');
+async function loadSelectLatestStableVersion(): Promise<
+    typeof import('../src/report-git.js').selectLatestStableVersion
+> {
+    const { selectLatestStableVersion } = await import('../src/report-git.js');
     return selectLatestStableVersion;
 }
-
-async function loadGetLatestVersions(): Promise<typeof import('../src/packages.js').getLatestVersions> {
-    const { getLatestVersions } = await import('../src/packages.js');
-    return getLatestVersions;
-}
-
-const makeEntry = (name: string, isDir: boolean): Dirent =>
-    ({ name, isFile: () => !isDir, isDirectory: () => isDir }) as unknown as Dirent;
 
 const makeInfo = (version: string, url = 'https://github.com/org/repo') => ({ version, url });
 
@@ -136,13 +101,11 @@ describe('toVersionMap(getPackagesWithInfo())', () => {
         expect(result.size).toBe(0);
     });
 
-    test('returns empty map when pins field is absent', async () => {
+    test('rejects a lockfile without a pin list', async () => {
         mockReadFileSync.mockReturnValue(JSON.stringify({}));
 
         const getPackages = await loadGetPackages();
-        const result = getPackages('Package.resolved');
-
-        expect(result.size).toBe(0);
+        expect(() => getPackages('Package.resolved')).toThrow('invalid format');
     });
 
     test('detects a revision change on an unchanged branch pin', async () => {
@@ -191,22 +154,20 @@ describe('toVersionMap(getPackagesWithInfo())', () => {
         expect(result.get('alamofire')).toBe('5.6.4');
     });
 
-    test('treats a non-array pins field as no packages instead of throwing', async () => {
+    test('rejects a non-array modern pin list', async () => {
         mockReadFileSync.mockReturnValue(JSON.stringify({ pins: { not: 'an array' } }));
 
         const getPackages = await loadGetPackages();
 
-        expect(() => getPackages('Package.resolved')).not.toThrow();
-        expect(getPackages('Package.resolved').size).toBe(0);
+        expect(() => getPackages('Package.resolved')).toThrow('invalid format');
     });
 
-    test('treats a non-array pins field in the legacy v1 format as no packages instead of throwing', async () => {
+    test('rejects a non-array legacy pin list', async () => {
         mockReadFileSync.mockReturnValue(JSON.stringify({ object: { pins: { not: 'an array' } }, version: 1 }));
 
         const getPackages = await loadGetPackages();
 
-        expect(() => getPackages('Package.resolved')).not.toThrow();
-        expect(getPackages('Package.resolved').size).toBe(0);
+        expect(() => getPackages('Package.resolved')).toThrow('invalid format');
     });
 
     test('parses a legacy v1 pin with no state at all', async () => {
@@ -544,51 +505,40 @@ describe('generateHtmlReport', () => {
         expect(html).toContain('—');
     });
 
-    test('includes the dependency graph section when a mermaid graph is provided', async () => {
+    test('renders the dependency graph offline when relationships are provided', async () => {
         const generateHtmlReport = await loadGenerateHtmlReport();
         const info = new Map([['firebase', makeInfo('11.0.0')]]);
 
-        const html = generateHtmlReport(
-            info,
-            info,
-            { removed: [], added: [], updated: [] },
-            new Set(),
-            new Map(),
-            'flowchart TD\n  n0["firebase 11.0.0"]'
-        );
+        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] }, new Set(), new Map(), {
+            direct: new Set(['firebase']),
+            edges: new Map()
+        });
 
         expect(html).toContain('Dependency graph');
-        expect(html).toContain('<pre class="mermaid">');
-        expect(html).toContain('mermaid.esm.min.mjs');
-        expect(html).toContain('flowchart TD');
+        expect(html).toContain('<span class="node direct">firebase 11.0.0</span>');
+        expect(html).toContain('Inferred from selected project files');
+        expect(html).not.toContain('<script');
     });
 
-    test('omits the dependency graph section when no mermaid graph is provided', async () => {
+    test('omits the dependency graph section when no graph is provided', async () => {
         const generateHtmlReport = await loadGenerateHtmlReport();
         const info = new Map([['firebase', makeInfo('11.0.0')]]);
 
         const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
 
         expect(html).not.toContain('Dependency graph');
-        expect(html).not.toContain('<pre class="mermaid">');
-        expect(html).not.toContain('mermaid.esm.min.mjs');
     });
 
-    test('html-escapes the embedded mermaid block so labels cannot break the page', async () => {
+    test('HTML-escapes graph labels', async () => {
         const generateHtmlReport = await loadGenerateHtmlReport();
-        const info = new Map([['firebase', makeInfo('11.0.0')]]);
+        const info = new Map([['a<b & c', makeInfo('1.0.0')]]);
+        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] }, new Set(), new Map(), {
+            direct: new Set(),
+            edges: new Map()
+        });
 
-        const html = generateHtmlReport(
-            info,
-            info,
-            { removed: [], added: [], updated: [] },
-            new Set(),
-            new Map(),
-            'flowchart TD\n  n0["a<b & c"]'
-        );
-
-        expect(html).toContain('a&lt;b &amp; c');
-        expect(html).not.toContain('n0["a<b & c"]');
+        expect(html).toContain('<span class="node">a&lt;b &amp; c 1.0.0</span>');
+        expect(html).not.toContain('a<b & c');
     });
 });
 
@@ -627,398 +577,6 @@ describe('selectLatestStableVersion', () => {
         const selectLatestStableVersion = await loadSelectLatestStableVersion();
 
         expect(selectLatestStableVersion(['1.2.0', '1.2.0'])).toBe('1.2.0');
-    });
-});
-
-describe('getLatestVersions', () => {
-    test('returns the highest tag for each package from git ls-remote', async () => {
-        const getLatestVersions = await loadGetLatestVersions();
-        const afterInfo = new Map([['firebase', makeInfo('11.0.0', 'https://github.com/firebase/firebase-ios-sdk')]]);
-        const runGit = vi
-            .fn()
-            .mockResolvedValue(['abc\trefs/tags/11.0.0', 'def\trefs/tags/12.5.0', 'ghi\trefs/tags/12.4.0'].join('\n'));
-
-        const result = await getLatestVersions(afterInfo, runGit);
-
-        expect(runGit).toHaveBeenCalledWith('git', [
-            'ls-remote',
-            '--tags',
-            '--refs',
-            '--',
-            'https://github.com/firebase/firebase-ios-sdk'
-        ]);
-        expect(result.get('firebase')).toBe('12.5.0');
-    });
-
-    test('skips packages without a url', async () => {
-        const getLatestVersions = await loadGetLatestVersions();
-        const afterInfo = new Map([['no-url', makeInfo('1.0.0', '')]]);
-        const runGit = vi.fn();
-
-        const result = await getLatestVersions(afterInfo, runGit);
-
-        expect(runGit).not.toHaveBeenCalled();
-        expect(result.size).toBe(0);
-    });
-
-    test('omits packages whose tags cannot be fetched', async () => {
-        const getLatestVersions = await loadGetLatestVersions();
-        const afterInfo = new Map([['firebase', makeInfo('11.0.0')]]);
-        const runGit = vi.fn().mockRejectedValue(new Error('network error'));
-
-        const result = await getLatestVersions(afterInfo, runGit);
-
-        expect(result.has('firebase')).toBe(false);
-    });
-
-    test('omits a package when the git command throws synchronously instead of rejecting', async () => {
-        const getLatestVersions = await loadGetLatestVersions();
-        const afterInfo = new Map([['firebase', makeInfo('11.0.0')]]);
-        const runGit = vi.fn(() => {
-            throw new Error('spawn failure');
-        });
-
-        const result = await getLatestVersions(afterInfo, runGit);
-
-        expect(result.has('firebase')).toBe(false);
-    });
-
-    test('falls back to no version when a package lookup exceeds the per-package timeout', async () => {
-        vi.useFakeTimers();
-        try {
-            const getLatestVersions = await loadGetLatestVersions();
-            const afterInfo = new Map([['firebase', makeInfo('11.0.0')]]);
-            const runGit = vi.fn(() => new Promise<string>(() => {}));
-
-            const resultPromise = getLatestVersions(afterInfo, runGit);
-            await vi.advanceTimersByTimeAsync(15_000);
-            const result = await resultPromise;
-
-            expect(result.has('firebase')).toBe(false);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
-
-    test('omits packages with no stable tags', async () => {
-        const getLatestVersions = await loadGetLatestVersions();
-        const afterInfo = new Map([['firebase', makeInfo('11.0.0')]]);
-        const runGit = vi.fn().mockResolvedValue('abc\trefs/tags/1.0.0-beta\ndef\trefs/tags/nightly');
-
-        const result = await getLatestVersions(afterInfo, runGit);
-
-        expect(result.has('firebase')).toBe(false);
-    });
-});
-
-describe('generateMermaidGraph', () => {
-    test('renders nodes, edges and tags direct dependencies', async () => {
-        const { generateMermaidGraph } = await import('../src/packages.js');
-        const afterInfo = new Map([
-            ['firebase', makeInfo('11.0.0')],
-            ['swift-protobuf', makeInfo('1.28.0')]
-        ]);
-        const edges = new Map([['firebase', ['swift-protobuf']]]);
-
-        const graph = generateMermaidGraph(afterInfo, new Set(['firebase']), edges);
-
-        expect(graph).toContain('flowchart TD');
-        expect(graph).toContain('firebase 11.0.0');
-        expect(graph).toContain('swift-protobuf 1.28.0');
-        expect(graph).toContain(':::direct');
-        expect(graph).toMatch(/n\d+ --> n\d+/);
-        expect(graph).toContain('classDef direct');
-    });
-
-    test('does not tag transitive dependencies as direct', async () => {
-        const { generateMermaidGraph } = await import('../src/packages.js');
-        const afterInfo = new Map([['swift-protobuf', makeInfo('1.28.0')]]);
-
-        const graph = generateMermaidGraph(afterInfo, new Set(), new Map());
-
-        expect(graph).not.toContain(':::direct');
-    });
-
-    test('returns empty string when there are no packages', async () => {
-        const { generateMermaidGraph } = await import('../src/packages.js');
-
-        expect(generateMermaidGraph(new Map(), new Set(), new Map())).toBe('');
-    });
-
-    test('labels a node with only its identity when the version is empty', async () => {
-        const { generateMermaidGraph } = await import('../src/packages.js');
-        const afterInfo = new Map([['firebase', makeInfo('')]]);
-
-        const graph = generateMermaidGraph(afterInfo, new Set(), new Map());
-
-        expect(graph).toContain('["firebase"]');
-    });
-
-    test('skips an edge pointing at a child that is not a node', async () => {
-        const { generateMermaidGraph } = await import('../src/packages.js');
-        const afterInfo = new Map([['firebase', makeInfo('1.0.0')]]);
-        const edges = new Map([['firebase', ['unknown-child']]]);
-
-        const graph = generateMermaidGraph(afterInfo, new Set(), edges);
-
-        expect(graph).not.toMatch(/n\d+ --> n\d+/);
-    });
-
-    test('renders a shared transitive dependency once with multiple incoming edges', async () => {
-        const { generateMermaidGraph } = await import('../src/packages.js');
-        const afterInfo = new Map([
-            ['firebase', makeInfo('1.0.0')],
-            ['grpc', makeInfo('1.0.0')],
-            ['swift-protobuf', makeInfo('1.0.0')]
-        ]);
-        const edges = new Map([
-            ['firebase', ['swift-protobuf']],
-            ['grpc', ['swift-protobuf']]
-        ]);
-
-        const graph = generateMermaidGraph(afterInfo, new Set(['firebase', 'grpc']), edges);
-
-        const declarations = graph.split('\n').filter((line) => line.includes('["swift-protobuf'));
-        expect(declarations).toHaveLength(1);
-
-        const protobufId = /(\w+)\["swift-protobuf/.exec(graph)![1];
-        const incoming = graph.split('\n').filter((line) => line.trim().endsWith(`--> ${protobufId}`));
-        expect(incoming).toHaveLength(2);
-    });
-});
-
-describe('getDependencyEdges', () => {
-    test('builds edges from checkout manifests filtered to the resolved set', async () => {
-        const { getDependencyEdges } = await import('../src/packages.js');
-        mockReaddirSync.mockReturnValue([makeEntry('firebase-ios-sdk', true), makeEntry('swift-protobuf', true)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).includes('firebase-ios-sdk'))
-                return `.package(url: "https://github.com/apple/swift-protobuf", from: "1.0.0")
-                        .package(url: "https://github.com/x/ghost", from: "1.0.0")`;
-            return '';
-        });
-
-        const result = getDependencyEdges('/tmp/checkouts', new Set(['firebase-ios-sdk', 'swift-protobuf']));
-
-        expect(result.get('firebase-ios-sdk')).toEqual(['swift-protobuf']);
-        expect(result.has('swift-protobuf')).toBe(false);
-    });
-
-    test('extracts the url even when it is not the first .package argument and skips local path deps', async () => {
-        const { getDependencyEdges } = await import('../src/packages.js');
-        mockReaddirSync.mockReturnValue([makeEntry('firebase-ios-sdk', true)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).includes('firebase-ios-sdk'))
-                return `.package(path: "../LocalOnly")
-                        .package(name: "SwiftProtobuf", url: "https://github.com/apple/swift-protobuf", from: "1.0.0")`;
-            return '';
-        });
-
-        const result = getDependencyEdges('/tmp/checkouts', new Set(['firebase-ios-sdk', 'swift-protobuf']));
-
-        expect(result.get('firebase-ios-sdk')).toEqual(['swift-protobuf']);
-    });
-
-    test('skips checkout directories not present in the resolved set', async () => {
-        const { getDependencyEdges } = await import('../src/packages.js');
-        mockReaddirSync.mockReturnValue([makeEntry('unrelated', true)]);
-
-        const result = getDependencyEdges('/tmp/checkouts', new Set(['firebase-ios-sdk']));
-
-        expect(result.size).toBe(0);
-        expect(mockReadFileSync).not.toHaveBeenCalled();
-    });
-
-    test('returns an empty map when the checkouts directory cannot be read', async () => {
-        const { getDependencyEdges } = await import('../src/packages.js');
-        mockReaddirSync.mockImplementation(() => {
-            throw new Error('ENOENT');
-        });
-
-        const result = getDependencyEdges('/tmp/checkouts', new Set(['firebase-ios-sdk']));
-
-        expect(result.size).toBe(0);
-    });
-
-    test('skips a checkout whose Package.swift cannot be read', async () => {
-        const { getDependencyEdges } = await import('../src/packages.js');
-        mockReaddirSync.mockReturnValue([makeEntry('firebase-ios-sdk', true)]);
-        mockReadFileSync.mockImplementation(() => {
-            throw new Error('EACCES');
-        });
-
-        const result = getDependencyEdges('/tmp/checkouts', new Set(['firebase-ios-sdk']));
-
-        expect(result.size).toBe(0);
-    });
-
-    test('drops a self-referential dependency', async () => {
-        const { getDependencyEdges } = await import('../src/packages.js');
-        mockReaddirSync.mockReturnValue([makeEntry('firebase-ios-sdk', true)]);
-        mockReadFileSync.mockReturnValue(
-            '.package(url: "https://github.com/firebase/firebase-ios-sdk", from: "1.0.0")'
-        );
-
-        const result = getDependencyEdges('/tmp/checkouts', new Set(['firebase-ios-sdk']));
-
-        expect(result.has('firebase-ios-sdk')).toBe(false);
-    });
-
-    test('ignores checkout entries that are plain files', async () => {
-        const { getDependencyEdges } = await import('../src/packages.js');
-        mockReaddirSync.mockReturnValue([makeEntry('workspace-state.json', false)]);
-
-        const result = getDependencyEdges('/tmp/checkouts', new Set(['workspace-state.json']));
-
-        expect(result.size).toBe(0);
-    });
-});
-
-describe('getDirectDependencies', () => {
-    test('collects direct deps declared in the project Package.swift', async () => {
-        const getDirectDependencies = await loadGetDirectDependencies();
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockReturnValue(
-            '.package(url: "https://github.com/firebase/firebase-ios-sdk", from: "11.0.0")'
-        );
-
-        const result = getDirectDependencies(new Set(['firebase-ios-sdk', 'swift-protobuf']), '.');
-
-        expect(result.has('firebase-ios-sdk')).toBe(true);
-        expect(result.has('swift-protobuf')).toBe(false);
-    });
-
-    test('skips a project Package.swift that cannot be read', async () => {
-        const getDirectDependencies = await loadGetDirectDependencies();
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation(() => {
-            throw new Error('EACCES');
-        });
-
-        const result = getDirectDependencies(new Set(['firebase-ios-sdk']), '.');
-
-        expect(result.size).toBe(0);
-    });
-
-    test('collects direct deps from project.pbxproj remote references', async () => {
-        const getDirectDependencies = await loadGetDirectDependencies();
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('MyApp.xcodeproj', true)];
-            return [];
-        });
-        mockExistsSync.mockReturnValue(true);
-        mockReadFileSync.mockReturnValue(
-            'AAAAAAAAAAAAAAAAAAAAAAAA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = { repositoryURL = "https://github.com/firebase/firebase-ios-sdk" }'
-        );
-
-        const result = getDirectDependencies(new Set(['firebase-ios-sdk']), '.');
-
-        expect(result.has('firebase-ios-sdk')).toBe(true);
-    });
-
-    test('ignores a declared dependency that is not in the resolved set', async () => {
-        const getDirectDependencies = await loadGetDirectDependencies();
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockReturnValue('.package(url: "https://github.com/x/not-resolved", from: "1.0.0")');
-
-        const result = getDirectDependencies(new Set(['firebase-ios-sdk']), '.');
-
-        expect(result.size).toBe(0);
-    });
-
-    test('ignores a pbxproj remote reference that is not in the resolved set', async () => {
-        const getDirectDependencies = await loadGetDirectDependencies();
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('MyApp.xcodeproj', true)];
-            return [];
-        });
-        mockExistsSync.mockReturnValue(true);
-        mockReadFileSync.mockReturnValue(
-            'AAAAAAAAAAAAAAAAAAAAAAAA /* XCRemoteSwiftPackageReference "ghost" */ = { repositoryURL = "https://github.com/x/ghost" }'
-        );
-
-        const result = getDirectDependencies(new Set(['firebase-ios-sdk']), '.');
-
-        expect(result.size).toBe(0);
-    });
-
-    test('finds a project.pbxproj referenced one directory level below the workspace (e.g. container:SubDir/App.xcodeproj)', async () => {
-        const getDirectDependencies = await loadGetDirectDependencies();
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('SubDir', true)];
-            if (String(dir) === 'SubDir') return [makeEntry('MyApp.xcodeproj', true)];
-            return [];
-        });
-        mockExistsSync.mockReturnValue(true);
-        mockReadFileSync.mockReturnValue(
-            'AAAAAAAAAAAAAAAAAAAAAAAA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = { repositoryURL = "https://github.com/firebase/firebase-ios-sdk" }'
-        );
-
-        const result = getDirectDependencies(new Set(['firebase-ios-sdk']), '.');
-
-        expect(result.has('firebase-ios-sdk')).toBe(true);
-    });
-
-    test('excludes the given excludeDir from both the Package.swift and pbxproj scan', async () => {
-        const getDirectDependencies = await loadGetDirectDependencies();
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('custom-tmp-dir', true)];
-            throw new Error(`should not scan excluded dir: ${dir}`);
-        });
-
-        const result = getDirectDependencies(new Set(['firebase-ios-sdk']), '.', 'custom-tmp-dir');
-
-        expect(result.size).toBe(0);
-    });
-});
-
-describe('scanProject', () => {
-    test('collects manifests and pbxproj classifications in a single walk of the tree', async () => {
-        const { scanProject } = await import('../src/packages.js');
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('Package.swift', false), makeEntry('MyApp.xcodeproj', true)];
-            return [];
-        });
-        mockExistsSync.mockReturnValue(true);
-        mockReadFileSync.mockImplementation((p: string) =>
-            String(p).endsWith('Package.swift')
-                ? '.package(url: "https://github.com/apple/swift-protobuf", from: "1.0.0")'
-                : 'AAAAAAAAAAAAAAAAAAAAAAAA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = { repositoryURL = "https://github.com/firebase/firebase-ios-sdk" }'
-        );
-
-        const scan = scanProject('.');
-
-        expect(scan.manifests).toEqual(['.package(url: "https://github.com/apple/swift-protobuf", from: "1.0.0")']);
-        // A remote reference linked to no target is classified as dev (build-tool plugin heuristic).
-        expect(scan.xcodeDevRefs).toEqual(new Set(['firebase-ios-sdk']));
-        expect(scan.xcodeAppRefs).toEqual(new Set());
-        expect(mockReaddirSync.mock.calls.filter(([dir]) => String(dir) === '.')).toHaveLength(1);
-    });
-});
-
-describe('buildDependencyGraph', () => {
-    test('produces a mermaid graph from the resolved set, project sources and checkouts', async () => {
-        const { buildDependencyGraph, scanProject } = await import('../src/packages.js');
-        const afterInfo = new Map([
-            ['firebase-ios-sdk', { version: '1.0.0', url: 'https://github.com/firebase/firebase-ios-sdk' }],
-            ['swift-protobuf', { version: '1.0.0', url: 'https://github.com/apple/swift-protobuf' }]
-        ]);
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir).includes('checkouts')) return [makeEntry('firebase-ios-sdk', true)];
-            return [makeEntry('Package.swift', false)];
-        });
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).includes('checkouts'))
-                return '.package(url: "https://github.com/apple/swift-protobuf", from: "1.0.0")';
-            return '.package(url: "https://github.com/firebase/firebase-ios-sdk", from: "11.0.0")';
-        });
-
-        const graph = buildDependencyGraph(afterInfo, scanProject('.'), '/tmp/checkouts');
-
-        expect(graph).toContain('flowchart TD');
-        expect(graph).toContain('firebase-ios-sdk');
-        expect(graph).toContain('swift-protobuf');
-        expect(graph).toMatch(/n\d+ --> n\d+/);
     });
 });
 
@@ -1108,13 +666,14 @@ describe('generateSbom', () => {
         expect(sbom.components[0].externalReferences).toBeUndefined();
     });
 
-    test('falls back to identity-only purl when url has too few path segments', async () => {
+    test('keeps the VCS reference without inventing a Swift PURL for a root repository', async () => {
         const generateSbom = await loadGenerateSbom();
         const info = new Map([['mypkg', { version: '2.0.0', url: 'https://example.com/mypkg' }]]);
 
         const sbom = JSON.parse(generateSbom(info));
 
-        expect(sbom.components[0].purl).toBe('pkg:swift/mypkg@2.0.0');
+        expect(sbom.components[0].purl).toBeUndefined();
+        expect(sbom.components[0].externalReferences).toEqual([{ type: 'vcs', url: 'https://example.com/mypkg' }]);
     });
 
     test('builds a namespaced purl from an scp-style git URL', async () => {
@@ -1141,671 +700,5 @@ describe('generateSbom', () => {
 
         expect(sbom.metadata.tools[0].version).toBe(packageVersion);
         expect(mockReadFileSync).not.toHaveBeenCalled();
-    });
-});
-
-describe('detectDevPackages', () => {
-    beforeEach(() => {
-        mockReaddirSync = vi.fn();
-        mockExistsSync = vi.fn().mockReturnValue(false);
-    });
-
-    const makeResolved = (...identities: string[]) =>
-        JSON.stringify({
-            pins: identities.map((id) => ({
-                identity: id,
-                location: `https://github.com/org/${id}`,
-                state: { version: '1.0.0' }
-            }))
-        });
-
-    test('classifies test-only package as development', async () => {
-        const packageSwift = `
-            .testTarget(name: "MyTests", dependencies: [
-                .product(name: "PactSwift", package: "pactswift")
-            ])
-            .target(name: "MyApp", dependencies: [
-                .product(name: "Firebase", package: "firebase-ios-sdk")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('pactswift', 'firebase-ios-sdk');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('pactswift')).toBe(true);
-        expect(result.has('firebase-ios-sdk')).toBe(false);
-    });
-
-    test('classifies plugin-only package as development', async () => {
-        const packageSwift = `
-            .target(name: "MyApp", dependencies: [], plugins: [
-                .plugin(name: "SwiftLintBuildToolPlugin", package: "swiftlintplugins")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('swiftlintplugins');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('swiftlintplugins')).toBe(true);
-    });
-
-    test('does not classify as dev when package is also an app dependency', async () => {
-        const packageSwift = `
-            .target(name: "MyApp", dependencies: [
-                .product(name: "SharedLib", package: "shared-lib")
-            ])
-            .testTarget(name: "MyTests", dependencies: [
-                .product(name: "SharedLib", package: "shared-lib")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('shared-lib');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('shared-lib')).toBe(false);
-    });
-
-    test('classifies a package used only in an executableTarget as app, not dev', async () => {
-        const packageSwift = `
-            .executableTarget(name: "MyTool", dependencies: [
-                .product(name: "ArgumentParser", package: "swift-argument-parser")
-            ])
-            .testTarget(name: "MyToolTests", dependencies: [
-                .product(name: "ArgumentParser", package: "swift-argument-parser")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('swift-argument-parser');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('swift-argument-parser')).toBe(false);
-    });
-
-    test('a parenthesis inside a string literal does not swallow the following target block', async () => {
-        const packageSwift = `
-            .testTarget(name: "MyTests", dependencies: [], cSettings: [.define("USE_FOO(")])
-            .target(name: "MyApp", dependencies: [
-                .product(name: "Firebase", package: "firebase-ios-sdk")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('firebase-ios-sdk');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('firebase-ios-sdk')).toBe(false);
-    });
-
-    test('a line comment containing an unbalanced parenthesis does not truncate the block early', async () => {
-        const packageSwift = `
-            .testTarget(name: "MyTests", dependencies: [
-                // an unbalanced paren should not close the call here: )
-                .product(name: "PactSwift", package: "pactswift")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('pactswift');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('pactswift')).toBe(true);
-    });
-
-    test('a block comment containing an unbalanced parenthesis does not truncate the block early', async () => {
-        const packageSwift = `
-            .testTarget(name: "MyTests", dependencies: [
-                /* an unbalanced paren should not close the call here: ) */
-                .product(name: "PactSwift", package: "pactswift")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('pactswift');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('pactswift')).toBe(true);
-    });
-
-    test('an escaped quote inside a string literal does not end the string early', async () => {
-        const packageSwift = `
-            .testTarget(name: "MyTests", dependencies: [], cSettings: [.define("USE_\\"FOO\\"(")])
-            .target(name: "MyApp", dependencies: [
-                .product(name: "Firebase", package: "firebase-ios-sdk")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('firebase-ios-sdk');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('firebase-ios-sdk')).toBe(false);
-    });
-
-    test('excludes the given excludeDir from the Package.swift scan', async () => {
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (dir === '.') return [makeEntry('custom-tmp-dir', true)];
-            throw new Error(`should not scan excluded dir: ${dir}`);
-        });
-        mockReadFileSync.mockReturnValue(makeResolved());
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.', 'custom-tmp-dir');
-
-        expect(result.size).toBe(0);
-    });
-
-    test('returns empty set when no Package.swift files found', async () => {
-        mockReaddirSync.mockReturnValue([]);
-        mockReadFileSync.mockReturnValue(makeResolved('firebase-ios-sdk'));
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.size).toBe(0);
-    });
-
-    test('skips identities not present in Package.resolved', async () => {
-        const packageSwift = `
-            .testTarget(name: "T", dependencies: [
-                .product(name: "Ghost", package: "ghost-pkg")
-            ])
-        `;
-
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('firebase-ios-sdk');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('ghost-pkg')).toBe(false);
-    });
-
-    test('recurses into subdirectories', async () => {
-        const packageSwift = `
-            .testTarget(name: "T", dependencies: [
-                .product(name: "PactSwift", package: "pactswift")
-            ])
-        `;
-
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('Modules', true)];
-            if (String(dir) === 'Modules') return [makeEntry('Package.swift', false)];
-            return [];
-        });
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('pactswift');
-            return packageSwift;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('pactswift')).toBe(true);
-    });
-
-    test('skips excluded directory names during Package.swift scan', async () => {
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('node_modules', true), makeEntry('Package.swift', false)];
-            return [];
-        });
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('pactswift');
-            return `.testTarget(name: "T", dependencies: [.product(name: "PactSwift", package: "pactswift")])`;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('pactswift')).toBe(true);
-    });
-
-    test('handles readdirSync error in subdirectory scan gracefully', async () => {
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('Subdir', true)];
-            throw new Error('EPERM');
-        });
-        mockReadFileSync.mockReturnValue(makeResolved('firebase-ios-sdk'));
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.size).toBe(0);
-    });
-
-    test('handles readdirSync error at root gracefully', async () => {
-        mockReaddirSync.mockImplementation(() => {
-            throw new Error('EPERM');
-        });
-        mockReadFileSync.mockReturnValue(makeResolved('firebase-ios-sdk'));
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.size).toBe(0);
-    });
-
-    test('skips Package.swift that cannot be read', async () => {
-        mockReaddirSync.mockReturnValue([makeEntry('Package.swift', false)]);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved')) return makeResolved('pactswift');
-            throw new Error('EACCES');
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.size).toBe(0);
-    });
-});
-
-describe('detectXcodeDevPackages', () => {
-    async function loadDetectXcodeDevPackages(): Promise<typeof DetectXcodeDevPackagesFn> {
-        const { detectXcodeDevPackages } = await import('../src/packages.js');
-        return detectXcodeDevPackages;
-    }
-
-    const SNAPSHOT_REF_ID = 'AAAAAAAAAAAAAAAAAAAAAAAA';
-    const SNAPSHOT_DEP_ID = 'BBBBBBBBBBBBBBBBBBBBBBBB';
-    const SWIFTLINT_REF_ID = 'CCCCCCCCCCCCCCCCCCCCCCCC';
-    const FIREBASE_REF_ID = 'DDDDDDDDDDDDDDDDDDDDDDDD';
-    const FIREBASE_DEP_ID = 'EEEEEEEEEEEEEEEEEEEEEEEE';
-
-    function makePbxproj({
-        remoteRefs = [] as Array<{ id: string; name: string; url: string }>,
-        productDeps = [] as Array<{ id: string; product: string; pkgRefId: string | null }>,
-        targets = [] as Array<{ name: string; depIds: string[] }>
-    } = {}): string {
-        const refSection = remoteRefs
-            .map(
-                ({ id, name, url }) =>
-                    `${id} /* XCRemoteSwiftPackageReference "${name}" */ = { repositoryURL = "${url}"; };`
-            )
-            .join('\n');
-
-        const depSection = productDeps
-            .map(({ id, product, pkgRefId }) =>
-                pkgRefId
-                    ? `${id} /* ${product} */ = {\n  isa = XCSwiftPackageProductDependency;\n  package = ${pkgRefId} /* ref */;\n  productName = ${product};\n};`
-                    : `${id} /* ${product} */ = {\n  isa = XCSwiftPackageProductDependency;\n  productName = ${product};\n};`
-            )
-            .join('\n');
-
-        const targetSection = targets
-            .map(({ name, depIds }, index) => {
-                const targetId = `TARGETID${String(index).padStart(16, '0')}`;
-                return (
-                    `${targetId} /* ${name} */ = {\n` +
-                    `  isa = PBXNativeTarget;\n` +
-                    `  name = ${name};\n` +
-                    `  packageProductDependencies = (\n${depIds.map((id) => `    ${id} /* dep */,`).join('\n')}\n  );\n` +
-                    `};`
-                );
-            })
-            .join('\n');
-
-        return [refSection, depSection, targetSection].join('\n\n');
-    }
-
-    test('classifies package linked only to test target as development', async () => {
-        const pbxproj = makePbxproj({
-            remoteRefs: [
-                {
-                    id: SNAPSHOT_REF_ID,
-                    name: 'swift-snapshot-testing',
-                    url: 'https://github.com/pointfreeco/swift-snapshot-testing'
-                }
-            ],
-            productDeps: [{ id: SNAPSHOT_DEP_ID, product: 'SnapshotTesting', pkgRefId: SNAPSHOT_REF_ID }],
-            targets: [{ name: 'FuturumTests', depIds: [SNAPSHOT_DEP_ID] }]
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(devRefs.has('swift-snapshot-testing')).toBe(true);
-        expect(appRefs.has('swift-snapshot-testing')).toBe(false);
-    });
-
-    test('classifies project-level-only package (plugin) as development', async () => {
-        const pbxproj = makePbxproj({
-            remoteRefs: [
-                {
-                    id: SWIFTLINT_REF_ID,
-                    name: 'SwiftLintPlugins',
-                    url: 'https://github.com/SimplyDanny/SwiftLintPlugins'
-                }
-            ],
-            productDeps: [],
-            targets: []
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(devRefs.has('swiftlintplugins')).toBe(true);
-        expect(appRefs.has('swiftlintplugins')).toBe(false);
-    });
-
-    test('classifies package linked to non-test target as app', async () => {
-        const pbxproj = makePbxproj({
-            remoteRefs: [
-                { id: FIREBASE_REF_ID, name: 'firebase-ios-sdk', url: 'https://github.com/firebase/firebase-ios-sdk' }
-            ],
-            productDeps: [{ id: FIREBASE_DEP_ID, product: 'Firebase', pkgRefId: FIREBASE_REF_ID }],
-            targets: [{ name: 'Futurum', depIds: [FIREBASE_DEP_ID] }]
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(appRefs.has('firebase-ios-sdk')).toBe(true);
-        expect(devRefs.has('firebase-ios-sdk')).toBe(false);
-    });
-
-    test('does not classify as dev when package is linked to both test and non-test target', async () => {
-        const DEP_ID_2 = 'FFFFFFFFFFFFFFFFFFFFFFFD';
-        const pbxproj = makePbxproj({
-            remoteRefs: [
-                {
-                    id: SNAPSHOT_REF_ID,
-                    name: 'swift-snapshot-testing',
-                    url: 'https://github.com/pointfreeco/swift-snapshot-testing'
-                }
-            ],
-            productDeps: [
-                { id: SNAPSHOT_DEP_ID, product: 'SnapshotTesting', pkgRefId: SNAPSHOT_REF_ID },
-                { id: DEP_ID_2, product: 'SnapshotTesting', pkgRefId: SNAPSHOT_REF_ID }
-            ],
-            targets: [
-                { name: 'Futurum', depIds: [SNAPSHOT_DEP_ID] },
-                { name: 'FuturumTests', depIds: [DEP_ID_2] }
-            ]
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(appRefs.has('swift-snapshot-testing')).toBe(true);
-    });
-
-    test('returns empty sets when file cannot be read', async () => {
-        mockReadFileSync.mockImplementation(() => {
-            throw new Error('ENOENT');
-        });
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('missing.pbxproj');
-
-        expect(devRefs.size).toBe(0);
-        expect(appRefs.size).toBe(0);
-    });
-
-    test('derives identity as lowercase repo name from URL with .git suffix', async () => {
-        const pbxproj = makePbxproj({
-            remoteRefs: [
-                {
-                    id: SWIFTLINT_REF_ID,
-                    name: 'SwiftLintPlugins',
-                    url: 'https://github.com/SimplyDanny/SwiftLintPlugins.git'
-                }
-            ],
-            productDeps: [],
-            targets: []
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(devRefs.has('swiftlintplugins')).toBe(true);
-    });
-
-    test('derives identity correctly from a URL with a trailing slash after .git', async () => {
-        const pbxproj = makePbxproj({
-            remoteRefs: [
-                {
-                    id: SWIFTLINT_REF_ID,
-                    name: 'SwiftLintPlugins',
-                    url: 'https://github.com/SimplyDanny/SwiftLintPlugins.git/'
-                }
-            ],
-            productDeps: [],
-            targets: []
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(devRefs.has('swiftlintplugins')).toBe(true);
-    });
-
-    test('does not leak a dependency into the next target when a target has no packageProductDependencies', async () => {
-        // A target with no SPM deps at all has no `packageProductDependencies` key/block —
-        // the previous flat regex would bleed forward into the *next* target's dependency list.
-        const pbxproj = [
-            `${SNAPSHOT_REF_ID} /* XCRemoteSwiftPackageReference "swift-snapshot-testing" */ = { repositoryURL = "https://github.com/pointfreeco/swift-snapshot-testing"; };`,
-            `${SNAPSHOT_DEP_ID} /* SnapshotTesting */ = {\n  isa = XCSwiftPackageProductDependency;\n  package = ${SNAPSHOT_REF_ID} /* ref */;\n  productName = SnapshotTesting;\n};`,
-            `TARGETID0000000000000000 /* Futurum */ = {\n  isa = PBXNativeTarget;\n  name = Futurum;\n  buildPhases = (\n  );\n};`,
-            `TARGETID0000000000000001 /* FuturumTests */ = {\n  isa = PBXNativeTarget;\n  name = FuturumTests;\n  packageProductDependencies = (\n    ${SNAPSHOT_DEP_ID} /* dep */,\n  );\n};`
-        ].join('\n\n');
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(devRefs.has('swift-snapshot-testing')).toBe(true);
-        expect(appRefs.has('swift-snapshot-testing')).toBe(false);
-    });
-
-    test('a nested dictionary inside a target block does not truncate the block before packageProductDependencies', async () => {
-        const pbxproj = [
-            `${FIREBASE_REF_ID} /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = { repositoryURL = "https://github.com/firebase/firebase-ios-sdk"; };`,
-            `${FIREBASE_DEP_ID} /* Firebase */ = {\n  isa = XCSwiftPackageProductDependency;\n  package = ${FIREBASE_REF_ID} /* ref */;\n  productName = Firebase;\n};`,
-            `TARGETID0000000000000000 /* Futurum */ = {\n  isa = PBXNativeTarget;\n  name = Futurum;\n  buildSettings = {\n    SWIFT_VERSION = 5.0;\n  };\n  packageProductDependencies = (\n    ${FIREBASE_DEP_ID} /* dep */,\n  );\n};`
-        ].join('\n\n');
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(appRefs.has('firebase-ios-sdk')).toBe(true);
-        expect(devRefs.has('firebase-ios-sdk')).toBe(false);
-    });
-
-    test('ignores product dep without a remote package reference (local dep)', async () => {
-        const LOCAL_DEP_ID = 'FFFFFFFFFFFFFFFFFFFFFFFE';
-        const pbxproj = makePbxproj({
-            remoteRefs: [],
-            productDeps: [{ id: LOCAL_DEP_ID, product: 'LocalLib', pkgRefId: null }],
-            targets: [{ name: 'Futurum', depIds: [LOCAL_DEP_ID] }]
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(devRefs.size).toBe(0);
-        expect(appRefs.size).toBe(0);
-    });
-
-    test('ignores target dep id that has no matching product dependency', async () => {
-        const UNMAPPED_DEP_ID = 'FFFFFFFFFFFFFFFFFFFFFFFF';
-        const pbxproj = makePbxproj({
-            remoteRefs: [],
-            productDeps: [],
-            targets: [{ name: 'Futurum', depIds: [UNMAPPED_DEP_ID] }]
-        });
-        mockReadFileSync.mockReturnValue(pbxproj);
-
-        const detectXcodeDevPackages = await loadDetectXcodeDevPackages();
-        const { devRefs, appRefs } = detectXcodeDevPackages('project.pbxproj');
-
-        expect(devRefs.size).toBe(0);
-        expect(appRefs.size).toBe(0);
-    });
-});
-
-describe('scanProject .xcodeproj discovery', () => {
-    test('includes pbxproj path in detectDevPackages when existsSync returns true', async () => {
-        const pbxproj = [
-            `AAAAAAAAAAAAAAAAAAAAAAAA /* XCRemoteSwiftPackageReference "swift-snapshot-testing" */ = { repositoryURL = "https://github.com/pointfreeco/swift-snapshot-testing" }`,
-            `BBBBBBBBBBBBBBBBBBBBBBBB /* SnapshotTesting */ = {`,
-            `    isa = XCSwiftPackageProductDependency;`,
-            `    package = AAAAAAAAAAAAAAAAAAAAAAAA /* ref */;`,
-            `    productName = SnapshotTesting;`,
-            `}`,
-            `isa = PBXNativeTarget;`,
-            `    name = FuturumTests;`,
-            `    packageProductDependencies = (`,
-            `        BBBBBBBBBBBBBBBBBBBBBBBB /* dep */,`,
-            `    )`
-        ].join('\n');
-
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('Futurum.xcodeproj', true)];
-            return [];
-        });
-        mockExistsSync.mockReturnValue(true);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved'))
-                return JSON.stringify({
-                    pins: [
-                        {
-                            identity: 'swift-snapshot-testing',
-                            location: 'https://github.com/pointfreeco/swift-snapshot-testing',
-                            state: { version: '1.0.0' }
-                        }
-                    ]
-                });
-            return pbxproj;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(mockExistsSync).toHaveBeenCalled();
-        expect(mockExistsSync).toHaveBeenCalledWith('Futurum.xcodeproj/project.pbxproj');
-        expect(result.has('swift-snapshot-testing')).toBe(true);
-    });
-
-    test('merges an app classification from the pbxproj scan with a dev classification from Package.swift', async () => {
-        // firebase-ios-sdk looks dev-only from the Package.swift testTarget alone, but the pbxproj
-        // scan finds it linked to a regular (non-test) target — the combined result must treat it as app.
-        const REF_ID = 'AAAAAAAAAAAAAAAAAAAAAAAA';
-        const DEP_ID = 'BBBBBBBBBBBBBBBBBBBBBBBB';
-        const packageSwift = `
-            .testTarget(name: "MyTests", dependencies: [
-                .product(name: "Firebase", package: "firebase-ios-sdk")
-            ])
-        `;
-        const pbxproj = [
-            `${REF_ID} /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = { repositoryURL = "https://github.com/firebase/firebase-ios-sdk"; };`,
-            `${DEP_ID} /* Firebase */ = {\n  isa = XCSwiftPackageProductDependency;\n  package = ${REF_ID} /* ref */;\n  productName = Firebase;\n};`,
-            `TARGETID0000000000000000 /* Futurum */ = {\n  isa = PBXNativeTarget;\n  name = Futurum;\n  packageProductDependencies = (\n    ${DEP_ID} /* dep */,\n  );\n};`
-        ].join('\n\n');
-
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('Package.swift', false), makeEntry('Futurum.xcodeproj', true)];
-            return [];
-        });
-        mockExistsSync.mockReturnValue(true);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved'))
-                return JSON.stringify({
-                    pins: [
-                        {
-                            identity: 'firebase-ios-sdk',
-                            location: 'https://github.com/firebase/firebase-ios-sdk',
-                            state: { version: '1.0.0' }
-                        }
-                    ]
-                });
-            if (String(p).endsWith('Package.swift')) return packageSwift;
-            return pbxproj;
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(result.has('firebase-ios-sdk')).toBe(false);
-    });
-
-    test('excludes xcodeproj whose pbxproj does not exist when existsSync returns false', async () => {
-        mockReaddirSync.mockImplementation((dir: string) => {
-            if (String(dir) === '.') return [makeEntry('Futurum.xcodeproj', true)];
-            return [];
-        });
-        mockExistsSync.mockReturnValue(false);
-        mockReadFileSync.mockImplementation((p: string) => {
-            if (String(p).endsWith('Package.resolved'))
-                return JSON.stringify({
-                    pins: [
-                        {
-                            identity: 'firebase-ios-sdk',
-                            location: 'https://github.com/firebase/firebase-ios-sdk',
-                            state: { version: '1.0.0' }
-                        }
-                    ]
-                });
-            return '';
-        });
-
-        const detectDevPackages = await loadDetectDevPackages();
-        const result = detectDevPackages('Package.resolved', '.');
-
-        expect(mockExistsSync).toHaveBeenCalledWith('Futurum.xcodeproj/project.pbxproj');
-        expect(result.size).toBe(0);
     });
 });
