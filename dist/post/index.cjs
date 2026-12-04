@@ -1068,14 +1068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path2 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path4 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path2 && path2[0] !== "/") {
-          path2 = `/${path2}`;
+        if (path4 && path4[0] !== "/") {
+          path4 = `/${path4}`;
         }
-        return new URL(`${origin}${path2}`);
+        return new URL(`${origin}${path4}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -1526,39 +1526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path2, origin }
+          request: { method, path: path4, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path2);
+        debuglog("sending request to %s %s/%s", method, origin, path4);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path2, origin },
+          request: { method, path: path4, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path2,
+          path4,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path2, origin }
+          request: { method, path: path4, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path2);
+        debuglog("trailers received from %s %s/%s", method, origin, path4);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path2, origin },
+          request: { method, path: path4, origin },
           error: error2
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path2,
+          path4,
           error2.message
         );
       });
@@ -1607,9 +1607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path2, origin }
+            request: { method, path: path4, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path2);
+          debuglog("sending request to %s %s/%s", method, origin, path4);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -1672,7 +1672,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path2,
+        path: path4,
         method,
         body,
         headers,
@@ -1687,11 +1687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path2 !== "string") {
+        if (typeof path4 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path2[0] !== "/" && !(path2.startsWith("http://") || path2.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path4[0] !== "/" && !(path4.startsWith("http://") || path4.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path2)) {
+        } else if (invalidPathRegex.test(path4)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -1757,7 +1757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path2, query) : path2;
+        this.path = query ? buildURL(path4, query) : path4;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -6450,7 +6450,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path2, host, upgrade, blocking, reset } = request;
+      const { method, path: path4, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -6531,7 +6531,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path2} HTTP/1.1\r
+      let header = `${method} ${path4} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -7060,7 +7060,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path2, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path4, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -7157,7 +7157,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path2;
+      headers[HTTP2_HEADER_PATH] = path4;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -7510,9 +7510,9 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path2 = search ? `${pathname}${search}` : pathname;
+        const path4 = search ? `${pathname}${search}` : pathname;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, this.opts.origin !== origin);
-        this.opts.path = path2;
+        this.opts.path = path4;
         this.opts.origin = origin;
         this.opts.maxRedirections = 0;
         this.opts.query = null;
@@ -8751,10 +8751,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path2 = "/",
+          path: path4 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path2;
+        opts.path = origin + path4;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -10726,20 +10726,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path2) {
-      if (typeof path2 !== "string") {
-        return path2;
+    function safeUrl(path4) {
+      if (typeof path4 !== "string") {
+        return path4;
       }
-      const pathSegments = path2.split("?");
+      const pathSegments = path4.split("?");
       if (pathSegments.length !== 2) {
-        return path2;
+        return path4;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path2, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path2);
+    function matchKey(mockDispatch2, { path: path4, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path4);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -10761,7 +10761,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path2 }) => matchValue(safeUrl(path2), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path4 }) => matchValue(safeUrl(path4), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -10799,9 +10799,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path2, method, body, headers, query } = opts;
+      const { path: path4, method, body, headers, query } = opts;
       return {
-        path: path2,
+        path: path4,
         method,
         body,
         headers,
@@ -11264,10 +11264,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path2, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path4, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path2,
+            Path: path4,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -16146,9 +16146,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path2) {
-      for (let i = 0; i < path2.length; ++i) {
-        const code = path2.charCodeAt(i);
+    function validateCookiePath(path4) {
+      for (let i = 0; i < path4.length; ++i) {
+        const code = path4.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -19068,11 +19068,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path2 = opts.path;
+          let path4 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path2 = `/${path2}`;
+            path4 = `/${path4}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path2);
+          url = new URL(util.parseOrigin(url).origin + path4);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -19587,52 +19587,221 @@ function getState(name) {
 }
 
 // src/post.ts
-var import_fs3 = __toESM(require("fs"), 1);
+var import_fs4 = __toESM(require("fs"), 1);
+var import_path3 = __toESM(require("path"), 1);
 
-// src/temp-dir.ts
+// src/packages.ts
+var import_path2 = __toESM(require("path"), 1);
+
+// src/safe-files.ts
 var import_fs2 = __toESM(require("fs"), 1);
 var import_path = __toESM(require("path"), 1);
-function resolveSafeTempDir(tempDir, workspaceDir = process.cwd()) {
-  const workspacePath = import_path.default.resolve(workspaceDir);
-  const workspaceRealPath = import_fs2.default.realpathSync(workspacePath);
-  const resolved = import_path.default.resolve(workspacePath, tempDir);
-  const insideWorkspace = (candidate, root) => {
-    const relative = import_path.default.relative(root, candidate);
-    return relative !== "" && relative !== ".." && !relative.startsWith(`..${import_path.default.sep}`) && !import_path.default.isAbsolute(relative);
-  };
-  const unsafePath = () => new Error(`temporary_packages_dir_path ("${tempDir}") must resolve to a subdirectory inside the workspace.`);
-  if (!insideWorkspace(resolved, workspacePath)) throw unsafePath();
-  let existing = resolved;
-  while (true) {
-    try {
-      const entry = import_fs2.default.lstatSync(existing);
-      if (existing === resolved && entry.isSymbolicLink()) existing = import_path.default.dirname(existing);
-      break;
-    } catch (error2) {
-      if (error2.code !== "ENOENT") throw error2;
-      existing = import_path.default.dirname(existing);
+function isInside(root, target) {
+  const relative = import_path.default.relative(root, target);
+  return relative !== "" && relative !== ".." && !relative.startsWith(`..${import_path.default.sep}`) && !import_path.default.isAbsolute(relative);
+}
+function hasControlCharacters(value) {
+  return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+}
+function statIfPresent(file) {
+  try {
+    return import_fs2.default.lstatSync(file);
+  } catch (error2) {
+    if (error2.code !== "ENOENT") throw error2;
+  }
+}
+function safePath(root, target, leaf, allowMissing = false) {
+  if (hasControlCharacters(target) || !isInside(root, target)) {
+    throw new Error("Path must be inside the permitted directory and free of control characters.");
+  }
+  const parts = import_path.default.relative(root, target).split(import_path.default.sep);
+  let current = import_fs2.default.realpathSync(root);
+  for (const [index, part] of parts.entries()) {
+    current = import_path.default.join(current, part);
+    const stat2 = statIfPresent(current);
+    if (!stat2 && allowMissing) return import_path.default.join(current, ...parts.slice(index + 1));
+    if (!stat2) throw new Error("Required path does not exist.");
+    const directory = index < parts.length - 1 || leaf === "directory";
+    if (directory ? !stat2.isDirectory() : !stat2.isFile()) {
+      throw new Error("Expected a regular file or directory without symbolic links.");
     }
   }
-  const realPath = import_path.default.resolve(import_fs2.default.realpathSync(existing), import_path.default.relative(existing, resolved));
-  if (!insideWorkspace(realPath, workspaceRealPath)) throw unsafePath();
-  return realPath;
+  return current;
+}
+function readRegularText(file, maxBytes) {
+  const fd = import_fs2.default.openSync(file, import_fs2.default.constants.O_RDONLY | import_fs2.default.constants.O_NOFOLLOW | import_fs2.default.constants.O_NONBLOCK);
+  try {
+    const stat2 = import_fs2.default.fstatSync(fd);
+    if (!stat2.isFile() || stat2.size > maxBytes)
+      throw new Error("File is not a regular file within the size limit.");
+    const buffer = Buffer.alloc(stat2.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = import_fs2.default.readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length));
+      length += count;
+    }
+    throw new Error("File grew during the read.");
+  } finally {
+    import_fs2.default.closeSync(fd);
+  }
+}
+
+// src/packages.ts
+var MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
+var MAX_PINS = 1e4;
+var MAX_PIN_FIELD_LENGTH = 8192;
+var INVALID_LOCKFILE = "Package.resolved has an unsupported or invalid format.";
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function pinString(value) {
+  if (value === void 0 || value === null) return void 0;
+  if (typeof value !== "string" || value.length > MAX_PIN_FIELD_LENGTH) throw new Error(INVALID_LOCKFILE);
+  return value;
+}
+function parseResolved(filePath) {
+  let content;
+  try {
+    content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
+  } catch {
+    throw new Error("Unable to read Package.resolved as a bounded regular file.");
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error(INVALID_LOCKFILE);
+  }
+  if (!isRecord(parsed)) throw new Error(INVALID_LOCKFILE);
+  const schema = parsed.version;
+  if ((schema === 1 || schema === void 0) && !("pins" in parsed) && isRecord(parsed.object)) {
+    if (Array.isArray(parsed.object.pins)) return { pins: parsed.object.pins, legacy: true };
+  }
+  if ((schema === 2 || schema === 3 || schema === void 0) && !("object" in parsed)) {
+    if (Array.isArray(parsed.pins)) return { pins: parsed.pins, legacy: false };
+  }
+  throw new Error(INVALID_LOCKFILE);
+}
+function resolveVersion(state) {
+  if (state.version) return state.version;
+  if (state.branch) {
+    return state.revision ? `${state.branch}+${state.revision.slice(0, 7)}` : state.branch;
+  }
+  return state.revision ?? "";
+}
+function getPackagesWithInfo(filePath) {
+  const { pins, legacy } = parseResolved(filePath);
+  if (pins.length > MAX_PINS) throw new Error("Package.resolved exceeds the supported number of pins.");
+  const packages = /* @__PURE__ */ new Map();
+  for (const pin of pins) {
+    if (!isRecord(pin)) throw new Error(INVALID_LOCKFILE);
+    if (pin.state !== void 0 && pin.state !== null && !isRecord(pin.state)) throw new Error(INVALID_LOCKFILE);
+    const url = pinString(legacy ? pin.repositoryURL : pin.location) ?? "";
+    const identity = legacy ? identityFromLegacyUrl(url) ?? pinString(pin.package)?.toLowerCase() : pinString(pin.identity)?.toLowerCase();
+    if (!identity || packages.has(identity)) throw new Error(INVALID_LOCKFILE);
+    const state = {
+      version: pinString(pin.state?.version),
+      branch: pinString(pin.state?.branch),
+      revision: pinString(pin.state?.revision)
+    };
+    const kind = legacy ? import_path2.default.isAbsolute(url) ? "localSourceControl" : "remoteSourceControl" : pinString(pin.kind);
+    packages.set(identity, { version: resolveVersion(state), url, state, kind });
+  }
+  return packages;
+}
+function identityFromLegacyUrl(url) {
+  const repositoryPath = parseRepositoryUrl(url)?.pathname ?? (import_path2.default.isAbsolute(url) ? url : void 0);
+  if (repositoryPath) return import_path2.default.basename(normalizeRepositoryPath(repositoryPath)).toLowerCase() || void 0;
+}
+var HTML_STYLES = `
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 2rem; color: #1d1d1f; }
+  h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+  .meta { font-size: 0.875rem; color: #6e6e73; margin-bottom: 1.5rem; }
+  .meta span { margin-right: 1.5rem; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+  th { background: #f5f5f7; text-align: left; padding: 10px 12px; border-bottom: 2px solid #d1d1d6; }
+  td { padding: 9px 12px; border-bottom: 1px solid #e5e5ea; vertical-align: middle; }
+  tr:hover td { background: #f9f9f9; }
+  tr.added td { background: #e6f9ec; }
+  tr.removed td { background: #fde8e8; text-decoration: line-through; color: #6e6e73; }
+  tr.updated td { background: #fff8e6; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.78rem; font-weight: 500; }
+  .badge-app { background: #e3f2fd; color: #1565c0; }
+  .badge-dev { background: #f3e5f5; color: #7b1fa2; }
+  .badge-added { background: #e6f9ec; color: #2e7d32; }
+  .badge-removed { background: #fde8e8; color: #c62828; }
+  .badge-updated { background: #fff8e6; color: #e65100; }
+  a { color: #0071e3; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .version-arrow { color: #6e6e73; margin: 0 4px; }
+  h2 { font-size: 1.2rem; margin-top: 2.5rem; margin-bottom: 0.25rem; }
+  .graph-legend { font-size: 0.8rem; color: #6e6e73; margin-bottom: 0.75rem; }
+  .graph { padding: 0; list-style: none; }
+  .graph li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
+  .graph .node { background: #f5f5f7; border-radius: 0.3rem; padding: 0.2rem 0.5rem; overflow-wrap: anywhere; }
+  .graph .direct { background: #e3f2fd; color: #1565c0; }
+`.trim();
+function parseRepositoryUrl(location) {
+  if (/[\p{Cc}]/u.test(location)) return void 0;
+  const scp = /^([\w.-]+)@([\w.-]+|\[[0-9a-f:]+\]):([^?#]+)$/i.exec(location);
+  const url = scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3].replace(/^\//, "")}` : location;
+  if (!/^(?:https?|ssh|git):\/\//i.test(url)) return void 0;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function normalizeRepositoryPath(pathname) {
+  return pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+}
+
+// src/temp-dir.ts
+var import_fs3 = __toESM(require("fs"), 1);
+function existingOwnedDirectory(owned) {
+  const directory = safePath(owned.root, owned.directory, "directory", true);
+  const stat2 = statIfPresent(directory);
+  if (!stat2) return;
+  if (stat2.dev !== owned.device || stat2.ino !== owned.inode) {
+    throw new Error("Temporary directory no longer belongs to this invocation.");
+  }
+  return directory;
+}
+function removeOwnedDirectory(owned) {
+  const directory = existingOwnedDirectory(owned);
+  if (directory) import_fs3.default.rmSync(directory, { recursive: true, force: true });
 }
 
 // src/post.ts
 async function run() {
-  const tempDir = getState("temp_dir");
-  const currentPackage = getState("current_package");
-  const packageResolvedPath = getState("package_resolved_path");
+  const scratch = getState("scratch_directory");
+  const snapshot = getState("snapshot_directory");
   try {
-    if (tempDir) {
-      import_fs3.default.rmSync(resolveSafeTempDir(tempDir), { recursive: true, force: true });
-    }
+    if (scratch) removeOwnedDirectory(JSON.parse(scratch));
   } finally {
-    if (currentPackage && import_fs3.default.existsSync(currentPackage)) {
-      if (packageResolvedPath && !import_fs3.default.existsSync(packageResolvedPath)) {
-        import_fs3.default.renameSync(currentPackage, packageResolvedPath);
-      } else {
-        import_fs3.default.rmSync(currentPackage, { force: true });
+    if (snapshot) {
+      const owned = JSON.parse(snapshot);
+      const directory = existingOwnedDirectory(owned);
+      if (directory) {
+        const backup = safePath(directory, import_path3.default.join(directory, "Package.resolved"), "file", true);
+        if (statIfPresent(backup)) {
+          const root = getState("workspace_root");
+          const destination = safePath(root, getState("package_resolved_path"), "file", true);
+          if (statIfPresent(destination)) {
+            getPackagesWithInfo(destination);
+          } else {
+            safePath(root, import_path3.default.dirname(destination), "directory");
+            try {
+              import_fs4.default.linkSync(backup, destination);
+            } catch (error2) {
+              if (error2.code !== "EEXIST") throw error2;
+              getPackagesWithInfo(safePath(root, destination, "file"));
+            }
+          }
+        }
+        removeOwnedDirectory(owned);
       }
     }
   }

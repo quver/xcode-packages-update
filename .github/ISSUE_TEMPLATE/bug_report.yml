@@ -30,14 +30,12 @@ body:
     id: package_resolved
     attributes:
       label: Package.resolved snippet
-      description: Paste the relevant part of your Package.resolved file.
+      description: Share a minimal example. Replace private package names and repository URLs and remove any credentials.
       render: json
 
   - type: textarea
     id: logs
     attributes:
-      label: Action log
-      description: Paste the full output from the failed action run.
+      label: Relevant action log excerpt
+      description: Include only the lines around the failure. Remove credentials, private package details, and local paths before posting.
       render: text
-    validations:
-      required: true
