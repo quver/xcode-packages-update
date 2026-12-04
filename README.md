@@ -67,7 +67,7 @@ Run this step in a dependency update job operating on a trusted branch. Give the
 ```yaml
 - name: Open pull request
   if: steps.resolution.outputs.dependenciesChanged == 'true'
-  uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
+  uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
   with:
     add-paths: 'MyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
     branch: deps/spm-updates
@@ -117,9 +117,9 @@ jobs:
             ${{ steps.spm.outputs.sbom_path }}
 ```
 
-## Migrate from v4 to v5
+## Migrate from v4 to v5.0.0
 
-After v5 is published, update the action reference from `quver/xcode-packages-update@v4` to `quver/xcode-packages-update@v5`. The input and output names stay the same. Review these changes before updating your workflow.
+After v5.0.0 is published, update the action reference from `quver/xcode-packages-update@v4` to `quver/xcode-packages-update@v5`.
 
 ### Project and report paths
 

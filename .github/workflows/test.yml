@@ -13,6 +13,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      coverage-artifact: ${{ steps.coverage-report.outputs.artifact-id }}
+      junit-artifact: ${{ steps.junit-report.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,15 +27,28 @@ jobs:
 
       - run: npm test -- --coverage
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Save coverage report
+        id: coverage-report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: coverage
           path: coverage/lcov.info
           if-no-files-found: error
 
+      - name: Save JUnit results
+        id: junit-report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('reports/junit.xml') != '' }}
+        with:
+          name: junit
+          path: reports/junit.xml
+          if-no-files-found: error
+
   coverage:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (needs.test.outputs.coverage-artifact != '' || needs.test.outputs.junit-artifact != '') }}
     needs: test
     runs-on: ubuntu-latest
     environment: coverage
@@ -41,14 +57,39 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Fetch coverage report
+        id: fetch-coverage
+        if: needs.test.outputs.coverage-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coverage
+          artifact-ids: ${{ needs.test.outputs.coverage-artifact }}
           path: coverage/
 
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - name: Upload coverage to Codecov
+        if: steps.fetch-coverage.outcome == 'success'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: coverage/lcov.info
+          disable_search: true
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Fetch JUnit results
+        id: fetch-junit
+        if: ${{ !cancelled() && needs.test.outputs.junit-artifact != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.test.outputs.junit-artifact }}
+          path: reports/
+
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() && steps.fetch-junit.outcome == 'success' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          report_type: test_results
+          files: reports/junit.xml
+          disable_search: true
+          fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
   build:
@@ -59,6 +100,30 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/build
+
+      - run: node scripts/report-bundle.mjs --dry-run
+
+  bundle-analysis:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: coverage
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - run: npm ci --ignore-scripts
+
+      - name: Upload bundle analysis to Codecov
+        run: node scripts/report-bundle.mjs
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   integration:
     # Check names are "integration (project)" and "integration (workspace)" — both are
