@@ -53,7 +53,7 @@ This project follows [Conventional Commits](https://www.conventionalcommits.org/
 
 ## Releasing
 
-Run the **Release** workflow on `main` and provide an `A.B.C` version. It builds the release files and opens a pull request through the Release App. Merge the reviewed PR after the integration checks pass. The **Publish** workflow verifies the App's authorization and the merged bundle, then tags the exact merged commit and publishes the GitHub Release.
+Run the **Release** workflow on `main` and provide an `A.B.C` version. It builds the release files and opens a pull request through the Release App. Merge the reviewed PR after the integration checks pass. The resulting push to `main` triggers **Publish**, which verifies that the commit is the result of merging an authorized Release App pull request. It checks the merged bundle, tags the exact merged commit, and publishes the GitHub Release.
 
 Configure these repository settings before using the workflows:
 
