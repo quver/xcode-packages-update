@@ -1,24 +1,18 @@
 name: Publish
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
 
 permissions:
   contents: read
 
 env:
-  RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+  RELEASE_SHA: ${{ github.sha }}
 
 jobs:
   verify-release:
-    if: >-
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'release/v') &&
-      vars.RELEASE_APP_SLUG != '' &&
-      github.event.pull_request.user.login == format('{0}[bot]', vars.RELEASE_APP_SLUG)
+    if: vars.RELEASE_APP_SLUG != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -28,21 +22,38 @@ jobs:
     steps:
       - name: Verify the release authorization
         id: authorize
+        shell: bash
         env:
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           RELEASE_BOT: ${{ format('{0}[bot]', vars.RELEASE_APP_SLUG) }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=${BRANCH#release/v}
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # This REST API version includes merge_commit_sha in the pull request response.
+          pr=$(gh api --paginate --slurp -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "repos/$GITHUB_REPOSITORY/commits/$RELEASE_SHA/pulls" | \
+            jq -c --arg sha "$RELEASE_SHA" --arg repo "$GITHUB_REPOSITORY" --arg bot "$RELEASE_BOT" '
+              first(.[][] | select(
+                .state == "closed" and .merged_at != null and .merge_commit_sha == $sha and
+                .base.ref == "main" and .base.repo.full_name == $repo and
+                .head.repo.full_name == $repo and ((.head.ref // "") | startswith("release/v")) and
+                .user.type == "Bot" and .user.login == $bot
+              )) // empty')
+          if [[ -z "$pr" ]]; then
+            echo 'No Release App pull request was merged at this commit.'
+            exit 0
+          fi
+
+          branch=$(jq -r '.head.ref' <<< "$pr")
+          head_sha=$(jq -r '.head.sha' <<< "$pr")
+          pr_number=$(jq -r '.number' <<< "$pr")
+          version=${branch#release/v}
           if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo '::error::Invalid release branch version'
             exit 1
           fi
-          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          if ! gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" | \
-            jq -e --arg login "$RELEASE_BOT" --arg body "Release request $version $HEAD_SHA" \
+          [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]
+          if ! gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$pr_number/comments" | \
+            jq -e --arg login "$RELEASE_BOT" --arg body "Release request $version $head_sha" \
               'any(.[][]; .user.login == $login and .user.type == "Bot" and .body == $body)'; then
             echo '::error::The merged head does not match a release request from the Release App'
             exit 1
@@ -50,12 +61,14 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.authorize.outputs.version != ''
         with:
           ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Verify the merged version
+        if: steps.authorize.outputs.version != ''
         env:
           VERSION: ${{ steps.authorize.outputs.version }}
         run: |
@@ -65,9 +78,11 @@ jobs:
             '.version == $version and .packages[""].version == $version' package-lock.json
 
       - uses: ./.github/actions/build
+        if: steps.authorize.outputs.version != ''
 
   publish:
     needs: verify-release
+    if: needs.verify-release.outputs.version != ''
     runs-on: ubuntu-latest
     environment: release
     permissions:
