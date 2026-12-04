@@ -117,6 +117,38 @@ jobs:
             ${{ steps.spm.outputs.sbom_path }}
 ```
 
+## Migrate from v4 to v5
+
+After v5 is published, update the action reference from `quver/xcode-packages-update@v4` to `quver/xcode-packages-update@v5`. The input and output names stay the same. Review these changes before updating your workflow.
+
+### Project and report paths
+
+- Keep the selected Xcode project or workspace, its lockfile, and referenced projects used for shared scheme discovery inside the checkout. Use regular files and directories for these paths.
+- Write HTML and SBOM reports inside the checkout or `RUNNER_TEMP`. Upload the exact paths returned by the action after the report step succeeds.
+- Treat `temporary_packages_dir_path` as a base path. The action creates and cleans up a separate directory with a unique suffix for each invocation.
+- Repair or regenerate an invalid historical `Package.resolved` with Xcode before upgrading. v5 stops before resolution if it cannot validate an existing lockfile.
+
+### Dependency changes and SBOM
+
+- Keep using `dependenciesChanged` to decide whether to open a dependency update PR. It also becomes `true` when the resolved repository, branch, or commit changes at the same release version.
+- Use `summary` as Markdown for the PR body. Its package names and versions are rendered as inline code, and long summaries include an omitted-changes count. If a script needs structured pin data, read `Package.resolved` directly.
+- List development-only packages in `development_packages` to keep them excluded in the SBOM. All other components default to `required`. Update SBOM readers to accept omitted `version` and `purl` fields. The resolved commit and branch are recorded separately when available.
+- The HTML graph works offline and shows inferred relationships from the selected projects and resolved checkouts. Automatic Development labels are limited to dependencies identified in test targets of those Xcode projects.
+
+```yaml
+- name: Resolve dependencies
+  id: resolution
+  uses: quver/xcode-packages-update@v5
+  with:
+    project_file: 'MyApp.xcodeproj'
+    html_report_path: '${{ runner.temp }}/spm-report/deps.html'
+    sbom_path: '${{ runner.temp }}/spm-report/sbom.json'
+    development_packages: |
+      swift-snapshot-testing
+```
+
+Maintainers of this repository should also follow the [Release and Codecov environment setup](CONTRIBUTING.md#releasing).
+
 ## Inputs
 
 | Input                         | Required                      | Default    | Description                                                                                                                                  |
