@@ -128,15 +128,29 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   integration:
-    # Check names are "integration (project)" and "integration (workspace)" — both are
-    # required status checks on main, so keep these names in sync with branch protection.
-    name: integration (${{ matrix.name }})
+    # Keep the required "integration (project)" and "integration (workspace)" checks on macOS 15 with Xcode 16.4.
+    name: >-
+      integration (${{ matrix.name }}${{ (matrix.toolchain.macos != '15' || matrix.toolchain.xcode != '16.4') &&
+      format(', macOS {0}, Xcode {1}', matrix.toolchain.macos, matrix.toolchain.xcode) || '' }})
     if: always()
     needs: build
-    runs-on: macos-15
+    runs-on: ${{ matrix.toolchain.runner }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.toolchain.xcode }}.app/Contents/Developer
     strategy:
       fail-fast: false
       matrix:
+        name: [project, workspace]
+        toolchain:
+          - macos: '15'
+            runner: macos-15
+            xcode: '16.4'
+          - macos: '26'
+            runner: macos-26
+            xcode: '26.6'
+          - macos: '27'
+            runner: xcode-27
+            xcode: '27.2'
         include:
           - name: project
             project_file: tests/fixtures/TestApp/TestApp.xcodeproj
@@ -154,6 +168,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify the macOS and Xcode versions
+        env:
+          EXPECTED_MACOS: ${{ matrix.toolchain.macos }}
+          EXPECTED_XCODE: ${{ matrix.toolchain.xcode }}
+        run: |
+          macos_version=$(sw_vers -productVersion)
+          xcode_version=$(xcodebuild -version)
+          printf 'macOS %s\n%s\n' "$macos_version" "$xcode_version"
+          if [ "${macos_version%%.*}" != "$EXPECTED_MACOS" ]; then
+            echo "::error::Expected macOS $EXPECTED_MACOS"
+            exit 1
+          fi
+          if [ "${xcode_version%%$'\n'*}" != "Xcode $EXPECTED_XCODE" ]; then
+            echo "::error::Expected Xcode $EXPECTED_XCODE"
+            exit 1
+          fi
 
       # Inputs a variant does not define expand to '', which the action treats as unset.
       - name: Run action
