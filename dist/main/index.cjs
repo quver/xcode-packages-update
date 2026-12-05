@@ -21268,7 +21268,7 @@ function escapeHtml(str) {
 var import_crypto = require("crypto");
 
 // package.json
-var version = "4.0.10";
+var version = "5.0.0";
 
 // src/report-sbom.ts
 function encodePurlPart(part) {
