@@ -1,0 +1,157 @@
+name: Publish release
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      authorized:
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_SHA: ${{ inputs.sha }}
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  verify-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require Release App authorization
+        env:
+          AUTHORIZED: ${{ inputs.authorized }}
+        run: |
+          if [[ "$AUTHORIZED" != true ]]; then
+            echo '::error::The merged head does not match a release request from the Release App.'
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the merged version
+        run: |
+          git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main
+          jq -e --arg version "$VERSION" '.version == $version' package.json
+          jq -e --arg version "$VERSION" \
+            '.version == $version and .packages[""].version == $version' package-lock.json
+
+      - uses: ./.github/actions/build
+
+  publish:
+    needs: verify-release
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
+
+      - name: Generate changelog
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          function git(...args) {
+            return execFileSync('git', args, { encoding: 'utf8' });
+          }
+
+          let previous = '';
+          try {
+            previous = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*.[0-9]*.[0-9]*', 'HEAD^').trim();
+          } catch {
+            // The first release has no earlier version tag.
+          }
+          const revision = previous ? `${previous}..HEAD` : 'HEAD';
+          const sections = new Map([
+            ['feat', ['Features', []]],
+            ['fix', ['Bug Fixes', []]],
+            ['perf', ['Performance', []]],
+            ['deps', ['Dependencies', []]],
+          ]);
+          for (const subject of git('log', '--format=%s', '--no-merges', revision, '--').split('\n')) {
+            const change = /^(feat|fix|perf|deps|chore\(deps\))(?:\([^)]*\))?!?: (.*)$/.exec(subject);
+            if (!change) continue;
+            const [, category, description] = change;
+            const key = category === 'chore(deps)' ? 'deps' : category;
+            const text = description.replace(/[\p{Cc}\p{Cf}]/gu, (character) =>
+              `\\u{${character.codePointAt(0).toString(16)}}`
+            );
+            let delimiterLength = 1;
+            for (const backticks of text.matchAll(/`+/g)) {
+              delimiterLength = Math.max(delimiterLength, backticks[0].length + 1);
+            }
+            const delimiter = '`'.repeat(delimiterLength);
+            sections.get(key)[1].push(`- ${delimiter} ${text} ${delimiter}`);
+          }
+          const notes = [...sections.values()]
+            .filter(([, changes]) => changes.length)
+            .map(([heading, changes]) => `## ${heading}\n${changes.join('\n')}`)
+            .join('\n\n');
+          writeFileSync(join(process.env.RUNNER_TEMP, 'release-notes.md'), notes);
+          JS
+
+      - name: Publish the version tag
+        run: |
+          ref="refs/tags/v$VERSION"
+          existing=$(git ls-remote --refs origin "$ref")
+          if [[ -z "$existing" ]]; then
+            git push origin "$RELEASE_SHA:$ref"
+          elif [[ "$existing" != "$RELEASE_SHA"$'\t'"$ref" ]]; then
+            echo '::error::This release version already points to a different commit'
+            exit 1
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: v${{ env.VERSION }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          token: ${{ github.token }}
+
+      - name: Promote floating version tags
+        run: |
+          major=${VERSION%%.*}
+          minor=${VERSION%.*}
+          for attempt in 1 2 3; do
+            refs=$(git ls-remote --refs --tags origin "refs/tags/v$major" "refs/tags/v$major.*")
+            versions=$(awk '$2 ~ /^refs\/tags\/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ {print $2}' <<< "$refs")
+            leases=()
+            updates=()
+            for alias in "v$major" "v$minor"; do
+              ref="refs/tags/$alias"
+              newest=$(awk -v prefix="$ref." 'index($0, prefix) == 1' <<< "$versions" | sort -V | tail -n 1)
+              if [[ "$newest" != "refs/tags/v$VERSION" ]]; then
+                continue
+              fi
+              current=$(awk -v ref="$ref" '$2 == ref {print $1}' <<< "$refs")
+              if [[ "$current" != "$RELEASE_SHA" ]]; then
+                leases+=("--force-with-lease=$ref:$current")
+                updates+=("$RELEASE_SHA:$ref")
+              fi
+            done
+            if ((${#updates[@]} == 0)); then
+              exit 0
+            fi
+            if git push --atomic "${leases[@]}" origin "${updates[@]}"; then
+              exit 0
+            fi
+            echo "Failed promotion attempt $attempt"
+          done
+          exit 1

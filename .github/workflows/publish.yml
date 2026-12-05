@@ -3,190 +3,54 @@ name: Publish
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      merge_sha:
+        description: 'Full merge SHA of an authorized release PR on main'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-env:
-  RELEASE_SHA: ${{ github.sha }}
-
 jobs:
-  verify-release:
-    if: vars.RELEASE_APP_SLUG != ''
+  discover:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.RELEASE_APP_SLUG != '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      version: ${{ steps.authorize.outputs.version }}
+      matrix: ${{ steps.authorize.outputs.matrix }}
     steps:
-      - name: Verify the release authorization
-        id: authorize
-        shell: bash
-        env:
-          RELEASE_BOT: ${{ format('{0}[bot]', vars.RELEASE_APP_SLUG) }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          # This REST API version includes merge_commit_sha in the pull request response.
-          pr=$(gh api --paginate --slurp -H 'X-GitHub-Api-Version: 2022-11-28' \
-            "repos/$GITHUB_REPOSITORY/commits/$RELEASE_SHA/pulls" | \
-            jq -c --arg sha "$RELEASE_SHA" --arg repo "$GITHUB_REPOSITORY" --arg bot "$RELEASE_BOT" '
-              first(.[][] | select(
-                .state == "closed" and .merged_at != null and .merge_commit_sha == $sha and
-                .base.ref == "main" and .base.repo.full_name == $repo and
-                .head.repo.full_name == $repo and ((.head.ref // "") | startswith("release/v")) and
-                .user.type == "Bot" and .user.login == $bot
-              )) // empty')
-          if [[ -z "$pr" ]]; then
-            echo 'No Release App pull request was merged at this commit.'
-            exit 0
-          fi
-
-          branch=$(jq -r '.head.ref' <<< "$pr")
-          head_sha=$(jq -r '.head.sha' <<< "$pr")
-          pr_number=$(jq -r '.number' <<< "$pr")
-          version=${branch#release/v}
-          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo '::error::Invalid release branch version'
-            exit 1
-          fi
-          [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]
-          if ! gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$pr_number/comments" | \
-            jq -e --arg login "$RELEASE_BOT" --arg body "Release request $version $head_sha" \
-              'any(.[][]; .user.login == $login and .user.type == "Bot" and .body == $body)'; then
-            echo '::error::The merged head does not match a release request from the Release App'
-            exit 1
-          fi
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.authorize.outputs.version != ''
         with:
-          ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify the merged version
-        if: steps.authorize.outputs.version != ''
+      - name: Find and authorize release merges
+        id: authorize
         env:
-          VERSION: ${{ steps.authorize.outputs.version }}
-        run: |
-          git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main
-          jq -e --arg version "$VERSION" '.version == $version' package.json
-          jq -e --arg version "$VERSION" \
-            '.version == $version and .packages[""].version == $version' package-lock.json
-
-      - uses: ./.github/actions/build
-        if: steps.authorize.outputs.version != ''
+          RELEASE_BOT: ${{ format('{0}[bot]', vars.RELEASE_APP_SLUG) }}
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          RECOVERY_SHA: ${{ inputs.merge_sha }}
+        run: bash scripts/find-releases.sh
 
   publish:
-    needs: verify-release
-    if: needs.verify-release.outputs.version != ''
-    runs-on: ubuntu-latest
-    environment: release
+    needs: discover
+    if: needs.discover.outputs.matrix != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    concurrency:
+      group: publish-release-${{ matrix.version }}
+      cancel-in-progress: false
     permissions:
       contents: write
-    env:
-      VERSION: ${{ needs.verify-release.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.RELEASE_SHA }}
-          fetch-depth: 0
-
-      - name: Generate changelog
-        run: |
-          node --input-type=module <<'JS'
-          import { execFileSync } from 'node:child_process';
-          import { writeFileSync } from 'node:fs';
-          import { join } from 'node:path';
-
-          function git(...args) {
-            return execFileSync('git', args, { encoding: 'utf8' });
-          }
-
-          let previous = '';
-          try {
-            previous = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*.[0-9]*.[0-9]*', 'HEAD^').trim();
-          } catch {
-            // The first release has no earlier version tag.
-          }
-          const revision = previous ? `${previous}..HEAD` : 'HEAD';
-          const sections = new Map([
-            ['feat', ['Features', []]],
-            ['fix', ['Bug Fixes', []]],
-            ['perf', ['Performance', []]],
-            ['deps', ['Dependencies', []]],
-          ]);
-          for (const subject of git('log', '--format=%s', '--no-merges', revision, '--').split('\n')) {
-            const change = /^(feat|fix|perf|deps|chore\(deps\))(?:\([^)]*\))?!?: (.*)$/.exec(subject);
-            if (!change) continue;
-            const [, category, description] = change;
-            const key = category === 'chore(deps)' ? 'deps' : category;
-            const text = description.replace(/[\p{Cc}\p{Cf}]/gu, (character) =>
-              `\\u{${character.codePointAt(0).toString(16)}}`
-            );
-            let delimiterLength = 1;
-            for (const backticks of text.matchAll(/`+/g)) {
-              delimiterLength = Math.max(delimiterLength, backticks[0].length + 1);
-            }
-            const delimiter = '`'.repeat(delimiterLength);
-            sections.get(key)[1].push(`- ${delimiter} ${text} ${delimiter}`);
-          }
-          const notes = [...sections.values()]
-            .filter(([, changes]) => changes.length)
-            .map(([heading, changes]) => `## ${heading}\n${changes.join('\n')}`)
-            .join('\n\n');
-          writeFileSync(join(process.env.RUNNER_TEMP, 'release-notes.md'), notes);
-          JS
-
-      - name: Publish the version tag
-        run: |
-          ref="refs/tags/v$VERSION"
-          existing=$(git ls-remote --refs origin "$ref")
-          if [[ -z "$existing" ]]; then
-            git push origin "$RELEASE_SHA:$ref"
-          elif [[ "$existing" != "$RELEASE_SHA"$'\t'"$ref" ]]; then
-            echo '::error::This release version already points to a different commit'
-            exit 1
-          fi
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          tag_name: v${{ env.VERSION }}
-          name: v${{ env.VERSION }}
-          body_path: ${{ runner.temp }}/release-notes.md
-          token: ${{ github.token }}
-
-      - name: Promote floating version tags
-        run: |
-          major=${VERSION%%.*}
-          minor=${VERSION%.*}
-          for attempt in 1 2 3; do
-            refs=$(git ls-remote --refs --tags origin "refs/tags/v$major" "refs/tags/v$major.*")
-            versions=$(awk '$2 ~ /^refs\/tags\/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ {print $2}' <<< "$refs")
-            leases=()
-            updates=()
-            for alias in "v$major" "v$minor"; do
-              ref="refs/tags/$alias"
-              newest=$(awk -v prefix="$ref." 'index($0, prefix) == 1' <<< "$versions" | sort -V | tail -n 1)
-              if [[ "$newest" != "refs/tags/v$VERSION" ]]; then
-                continue
-              fi
-              current=$(awk -v ref="$ref" '$2 == ref {print $1}' <<< "$refs")
-              if [[ "$current" != "$RELEASE_SHA" ]]; then
-                leases+=("--force-with-lease=$ref:$current")
-                updates+=("$RELEASE_SHA:$ref")
-              fi
-            done
-            if ((${#updates[@]} == 0)); then
-              exit 0
-            fi
-            if git push --atomic "${leases[@]}" origin "${updates[@]}"; then
-              exit 0
-            fi
-            echo "Failed promotion attempt $attempt"
-          done
-          exit 1
+    uses: ./.github/workflows/publish-release.yml
+    with:
+      sha: ${{ matrix.sha }}
+      version: ${{ matrix.version }}
+      authorized: ${{ matrix.authorized }}

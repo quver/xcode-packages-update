@@ -4,19 +4,14 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { StringDecoder } from 'string_decoder';
-import { hasSharedScheme, workspaceProjects } from './project-paths.js';
+import { comparePackages, getPackagesWithInfo, type CompareResult, type PackageInfo } from './packages.js';
+import { selectXcodeContainer } from './project-paths.js';
 import { getLatestVersions } from './report-git.js';
 import { buildDependencyGraph, detectDevPackages, scanSelectedProjects } from './report-graph.js';
+import { generateHtmlReport } from './report-html.js';
+import { generateSbom } from './report-sbom.js';
 import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
 import { createOwnedDirectory, existingOwnedDirectory, removeOwnedDirectory } from './temp-dir.js';
-import {
-    getPackagesWithInfo,
-    comparePackages,
-    generateHtmlReport,
-    generateSbom,
-    type CompareResult,
-    type PackageInfo
-} from './packages.js';
 
 interface ReportOutput {
     input: string;
@@ -156,28 +151,11 @@ export async function run(): Promise<void> {
         core.warning('scheme input is ignored when project_file is used without workspace_file.');
 
     const root = fs.realpathSync(process.cwd());
-    const container = safePath(root, path.resolve(root, projectInput || workspaceInput), 'directory');
-    const { projects, complete } = workspaceInput
-        ? workspaceProjects(root, container)
-        : { projects: [container], complete: true };
-    if (workspaceInput && !hasSharedScheme(root, [container, ...projects], scheme)) {
-        throw new Error(
-            'Scheme was not found in the workspace or its referenced projects. Mark the scheme as shared in Xcode.'
-        );
-    }
-
-    const packageResolved = safePath(
-        root,
-        path.join(
-            container,
-            ...(workspaceInput ? [] : ['project.xcworkspace']),
-            'xcshareddata',
-            'swiftpm',
-            'Package.resolved'
-        ),
-        'file',
-        true
-    );
+    const {
+        args,
+        lockfile: packageResolved,
+        getProjects
+    } = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : undefined);
 
     const runnerTemp = process.env.RUNNER_TEMP;
     const html = reportOutput(core.getInput('html_report_path'), root, runnerTemp);
@@ -206,7 +184,7 @@ export async function run(): Promise<void> {
         await exec.exec(
             'xcodebuild',
             [
-                ...(workspaceInput ? ['-workspace', container, '-scheme', scheme] : ['-project', container]),
+                ...args,
                 '-resolvePackageDependencies',
                 '-disablePackageRepositoryCache',
                 '-clonedSourcePackagesDirPath',
@@ -223,6 +201,7 @@ export async function run(): Promise<void> {
     const diff = comparePackages(before, after);
     if (sbom) publishReport(sbom, 'sbom_path', generateSbom(after, devPackages));
     if (html) {
+        const { projects, complete } = getProjects();
         const scan = scanSelectedProjects(root, projects);
         const htmlDevPackages = devPackages.size || !complete ? devPackages : detectDevPackages(after, scan);
         const latest = await getLatestVersions(after);

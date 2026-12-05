@@ -53,10 +53,14 @@ This project follows [Conventional Commits](https://www.conventionalcommits.org/
 
 ## Releasing
 
-Run the **Release** workflow on `main` and provide an `A.B.C` version. It builds the release files and opens a pull request through the Release App. Merge the reviewed PR after the integration checks pass. The resulting push to `main` triggers **Publish**, which verifies that the commit is the result of merging an authorized Release App pull request. It checks the merged bundle, tags the exact merged commit, and publishes the GitHub Release.
+Run the **Release** workflow on `main` and provide an `A.B.C` version. It builds the release files and opens a pull request through the Release App. Merge the reviewed PR after the integration checks pass. **Publish** looks for authorized release PRs among the commits pushed to `main`. It checks each merged bundle, tags the corresponding merge commit, and publishes the GitHub Release.
+
+If Release stops after pushing its branch or creating the PR, start a new Release run on `main` with the same version. It resumes the existing PR and records authorization if needed. Publish accepts a clean **Update branch** merge from `main` when the resulting bundle still matches its source. If the bundle needs to be rebuilt, start a Release run from the latest `main` before merging the PR.
+
+To resume publication after the PR has merged, run **Publish** on `main` with the full release PR merge SHA. The same authorization and bundle checks apply.
 
 Configure these repository settings before using the workflows:
 
-- Protect `main` with the required `test`, `build`, `lint`, `integration (project)`, and `integration (workspace)` checks. As the sole maintainer, inspect changes to workflows, local actions, and `CODEOWNERS` before merging. Changes to CI definitions can affect the checks reported on the pull request.
+- Protect `main` with the required `test`, `build`, `lint`, `integration (project)`, and `integration (workspace)` checks. As the sole maintainer, inspect changes to workflows, local actions, release scripts and `CODEOWNERS` before merging. Changes to CI definitions can affect the checks reported on the pull request.
 - Create the `release` environment and restrict its deployment branches to `main`. Store `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` as environment secrets and remove any repository-level copies. Install the Release App on this repository with contents and pull requests write permissions. Set the repository variable `RELEASE_APP_SLUG` to the App slug without the `[bot]` suffix.
 - Create the `coverage` environment and restrict its deployment branches to `main`. Store `CODECOV_TOKEN` there and remove the repository-level copy. On pushes to `main`, CI uploads Vitest coverage, JUnit results, and bundle sizes from the verified `dist` files.

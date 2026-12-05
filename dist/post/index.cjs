@@ -19694,6 +19694,23 @@ function readRegularText(file, maxBytes) {
   }
 }
 
+// src/repository-url.ts
+function parseRepositoryUrl(location) {
+  if (/[\p{Cc}]/u.test(location)) return void 0;
+  const scp = /^([\w.-]+)@([\w.-]+|\[[0-9a-f:]+\]):([^?#]+)$/i.exec(location);
+  const url = scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3].replace(/^\//, "")}` : location;
+  if (!/^(?:https?|ssh|git):\/\//i.test(url)) return void 0;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function normalizeRepositoryPath(pathname) {
+  return pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+}
+
 // src/packages.ts
 var MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 var MAX_PINS = 1e4;
@@ -19761,49 +19778,6 @@ function identityFromLegacyUrl(url) {
   const repositoryPath = parseRepositoryUrl(url)?.pathname ?? (import_path2.default.isAbsolute(url) ? url : void 0);
   if (repositoryPath) return import_path2.default.basename(normalizeRepositoryPath(repositoryPath)).toLowerCase() || void 0;
 }
-var HTML_STYLES = `
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 2rem; color: #1d1d1f; }
-  h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
-  .meta { font-size: 0.875rem; color: #6e6e73; margin-bottom: 1.5rem; }
-  .meta span { margin-right: 1.5rem; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-  th { background: #f5f5f7; text-align: left; padding: 10px 12px; border-bottom: 2px solid #d1d1d6; }
-  td { padding: 9px 12px; border-bottom: 1px solid #e5e5ea; vertical-align: middle; }
-  tr:hover td { background: #f9f9f9; }
-  tr.added td { background: #e6f9ec; }
-  tr.removed td { background: #fde8e8; text-decoration: line-through; color: #6e6e73; }
-  tr.updated td { background: #fff8e6; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.78rem; font-weight: 500; }
-  .badge-app { background: #e3f2fd; color: #1565c0; }
-  .badge-dev { background: #f3e5f5; color: #7b1fa2; }
-  .badge-added { background: #e6f9ec; color: #2e7d32; }
-  .badge-removed { background: #fde8e8; color: #c62828; }
-  .badge-updated { background: #fff8e6; color: #e65100; }
-  a { color: #0071e3; text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .version-arrow { color: #6e6e73; margin: 0 4px; }
-  h2 { font-size: 1.2rem; margin-top: 2.5rem; margin-bottom: 0.25rem; }
-  .graph-legend { font-size: 0.8rem; color: #6e6e73; margin-bottom: 0.75rem; }
-  .graph { padding: 0; list-style: none; }
-  .graph li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
-  .graph .node { background: #f5f5f7; border-radius: 0.3rem; padding: 0.2rem 0.5rem; overflow-wrap: anywhere; }
-  .graph .direct { background: #e3f2fd; color: #1565c0; }
-`.trim();
-function parseRepositoryUrl(location) {
-  if (/[\p{Cc}]/u.test(location)) return void 0;
-  const scp = /^([\w.-]+)@([\w.-]+|\[[0-9a-f:]+\]):([^?#]+)$/i.exec(location);
-  const url = scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3].replace(/^\//, "")}` : location;
-  if (!/^(?:https?|ssh|git):\/\//i.test(url)) return void 0;
-  try {
-    const parsed = new URL(url);
-    return parsed.hostname ? parsed : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function normalizeRepositoryPath(pathname) {
-  return pathname.replace(/\/+$/, "").replace(/\.git$/, "");
-}
 
 // src/temp-dir.ts
 var import_fs3 = __toESM(require("fs"), 1);
@@ -19822,35 +19796,34 @@ function removeOwnedDirectory(owned) {
 }
 
 // src/post.ts
+function restoreLockfile(backup) {
+  const root = getState("workspace_root");
+  const destination = safePath(root, getState("package_resolved_path"), "file", true);
+  if (!statIfPresent(destination)) {
+    safePath(root, import_path3.default.dirname(destination), "directory");
+    try {
+      import_fs4.default.linkSync(backup, destination);
+      return;
+    } catch (error2) {
+      if (error2.code !== "EEXIST") throw error2;
+    }
+  }
+  getPackagesWithInfo(safePath(root, destination, "file"));
+}
+function restoreSnapshot(snapshot) {
+  const directory = existingOwnedDirectory(snapshot);
+  if (!directory) return;
+  const backup = safePath(directory, import_path3.default.join(directory, "Package.resolved"), "file", true);
+  if (statIfPresent(backup)) restoreLockfile(backup);
+  removeOwnedDirectory(snapshot);
+}
 async function run() {
   const scratch = getState("scratch_directory");
   const snapshot = getState("snapshot_directory");
   try {
     if (scratch) removeOwnedDirectory(JSON.parse(scratch));
   } finally {
-    if (snapshot) {
-      const owned = JSON.parse(snapshot);
-      const directory = existingOwnedDirectory(owned);
-      if (directory) {
-        const backup = safePath(directory, import_path3.default.join(directory, "Package.resolved"), "file", true);
-        if (statIfPresent(backup)) {
-          const root = getState("workspace_root");
-          const destination = safePath(root, getState("package_resolved_path"), "file", true);
-          if (statIfPresent(destination)) {
-            getPackagesWithInfo(destination);
-          } else {
-            safePath(root, import_path3.default.dirname(destination), "directory");
-            try {
-              import_fs4.default.linkSync(backup, destination);
-            } catch (error2) {
-              if (error2.code !== "EEXIST") throw error2;
-              getPackagesWithInfo(safePath(root, destination, "file"));
-            }
-          }
-        }
-        removeOwnedDirectory(owned);
-      }
-    }
+    if (snapshot) restoreSnapshot(JSON.parse(snapshot));
   }
 }
 

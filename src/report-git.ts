@@ -108,15 +108,18 @@ function lookupVersion(repository: string, timeoutMs: number): Promise<string> {
 /** Queries tags within a shared time budget, waiting for each process's pipes to close before reusing its slot. */
 export async function getLatestVersions(packages: ReadonlyMap<string, { url: string }>): Promise<Map<string, string>> {
     // Supplementary lookups are limited to network Git transports. Git enforces the same rule after URL rewrites.
-    const candidates = [...packages].filter(([, { url }]) =>
-        /^(?:https?:\/\/|(?:ssh|git):\/\/|[\w.-]+@[\w.-]+:)/i.test(url)
-    );
+    const candidates: [string, { url: string }][] = [];
+    for (const candidate of packages) {
+        if (!/^(?:https?:\/\/|(?:ssh|git):\/\/|[\w.-]+@[\w.-]+:)/i.test(candidate[1].url)) continue;
+        candidates.push(candidate);
+        if (candidates.length === MAX_QUERIES) break;
+    }
     const results = new Map<string, string>();
     const deadline = performance.now() + LOOKUP_DEADLINE_MS;
     let next = 0;
 
     async function worker(): Promise<void> {
-        while (next < Math.min(candidates.length, MAX_QUERIES)) {
+        while (next < candidates.length) {
             const remaining = deadline - performance.now();
             if (remaining <= 0) return;
             const [identity, { url }] = candidates[next++];
