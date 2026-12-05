@@ -64,7 +64,7 @@ function lex(content: string, dialect: 'pbx' | 'swift'): Token[] | undefined {
         }
         // A Swift regex, raw string, or interpolation requires the compiler to distinguish code from data.
         // Leave the entire manifest unclassified rather than treating possible literal contents as calls.
-        if (dialect === 'swift' && (character === '/' || (character === '#' && /["#]/.test(next ?? '')))) {
+        if (dialect === 'swift' && (character === '/' || (character === '#' && (next === '"' || next === '#')))) {
             return undefined;
         }
         if (character === '"') {

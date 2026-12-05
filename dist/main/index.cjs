@@ -20854,7 +20854,7 @@ function lex(content, dialect) {
       if (depth !== 0) return void 0;
       continue;
     }
-    if (dialect === "swift" && (character === "/" || character === "#" && /["#]/.test(next ?? ""))) {
+    if (dialect === "swift" && (character === "/" || character === "#" && (next === '"' || next === "#"))) {
       return void 0;
     }
     if (character === '"') {
@@ -21416,9 +21416,12 @@ function summarizeChanges(before, after, diff) {
   let bytes = 0;
   for (const kind of ["removed", "added", "updated"]) {
     for (const identity of diff[kind]) {
-      const previous = before.get(identity)?.version;
-      const current = after.get(identity)?.version;
-      const version2 = previous !== void 0 && current !== void 0 ? `${markdownField(previous)} \u2192 ${markdownField(current)}${previous === current ? " (repository or revision changed)" : ""}` : markdownField(previous ?? current ?? "");
+      const current = (kind === "removed" ? before : after).get(identity).version;
+      let version2 = markdownField(current);
+      if (kind === "updated") {
+        const previous = before.get(identity).version;
+        version2 = `${markdownField(previous)} \u2192 ${version2}${previous === current ? " (repository or revision changed)" : ""}`;
+      }
       const line = `- ${kind}: ${kind === "added" ? "  " : ""}${markdownField(identity)}: ${version2}`;
       bytes += Buffer.byteLength(line) + 1;
       if (bytes > 64 * 1024) return [...lines, `- \u2026 ${total - lines.length} more package changes`];

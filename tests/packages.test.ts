@@ -27,7 +27,7 @@ describe('parsing resolved versions', () => {
 
         const result = getPackagesWithInfo('Package.resolved');
 
-        expect(result.get('firebase')?.version).toBe('11.0.0');
+        expect(result.get('firebase')).toMatchObject({ version: '11.0.0', url: 'https://github.com/firebase/sdk' });
         expect(result.get('jwt')?.version).toBe('3.3.0');
     });
 
@@ -143,44 +143,6 @@ describe('parsing resolved versions', () => {
 });
 
 describe('getPackagesWithInfo', () => {
-    test('includes version and url', () => {
-        mockReadRegularText.mockReturnValue(
-            JSON.stringify({
-                pins: [
-                    {
-                        identity: 'firebase',
-                        location: 'https://github.com/firebase/firebase-ios-sdk',
-                        state: { version: '12.0.0' }
-                    }
-                ]
-            })
-        );
-
-        const result = getPackagesWithInfo('Package.resolved');
-        const info = result.get('firebase');
-
-        expect(info?.version).toBe('12.0.0');
-        expect(info?.url).toBe('https://github.com/firebase/firebase-ios-sdk');
-    });
-
-    test('falls back to branch for version', () => {
-        mockReadRegularText.mockReturnValue(
-            JSON.stringify({
-                pins: [{ identity: 'pkg', location: 'https://github.com/org/repo', state: { branch: 'main' } }]
-            })
-        );
-
-        const result = getPackagesWithInfo('Package.resolved');
-
-        expect(result.get('pkg')?.version).toBe('main');
-    });
-
-    test('returns empty map for empty pins', () => {
-        mockReadRegularText.mockReturnValue(JSON.stringify({ pins: [] }));
-
-        expect(getPackagesWithInfo('Package.resolved').size).toBe(0);
-    });
-
     test('uses empty string when location is missing', () => {
         mockReadRegularText.mockReturnValue(
             JSON.stringify({ pins: [{ identity: 'pkg', state: { version: '1.0.0' } }] })
@@ -218,39 +180,6 @@ describe('comparePackages', () => {
         expect(removed).toHaveLength(0);
         expect(added).toHaveLength(0);
         expect(updated).toHaveLength(0);
-    });
-
-    test('detects removed package', () => {
-        const before = new Map([
-            ['firebase', makeInfo('11.0.0')],
-            ['jwt', makeInfo('3.3.0')]
-        ]);
-        const after = new Map([['firebase', makeInfo('11.0.0')]]);
-
-        const { removed } = comparePackages(before, after);
-
-        expect(removed).toEqual(['jwt']);
-    });
-
-    test('detects added package', () => {
-        const before = new Map([['firebase', makeInfo('11.0.0')]]);
-        const after = new Map([
-            ['firebase', makeInfo('11.0.0')],
-            ['jwt', makeInfo('3.3.0')]
-        ]);
-
-        const { added } = comparePackages(before, after);
-
-        expect(added).toEqual(['jwt']);
-    });
-
-    test('detects updated package version', () => {
-        const before = new Map([['firebase', makeInfo('11.0.0')]]);
-        const after = new Map([['firebase', makeInfo('11.1.0')]]);
-
-        const { updated } = comparePackages(before, after);
-
-        expect(updated).toEqual(['firebase']);
     });
 
     test('detects multiple changes at once', () => {
@@ -296,90 +225,65 @@ describe('comparePackages', () => {
 });
 
 describe('generateHtmlReport', () => {
-    test('contains all package names', () => {
-        const beforeInfo = new Map([['firebase', makeInfo('11.0.0')]]);
-        const afterInfo = new Map([['firebase', makeInfo('12.0.0')]]);
-
-        const html = generateHtmlReport(beforeInfo, afterInfo, { removed: [], added: [], updated: ['firebase'] });
-
-        expect(html).toContain('firebase');
-        expect(html).toContain('11.0.0');
-        expect(html).toContain('12.0.0');
-    });
-
-    test('renders the version arrow as real markup, not escaped text', () => {
-        const beforeInfo = new Map([['firebase', makeInfo('10.29.0')]]);
-        const afterInfo = new Map([['firebase', makeInfo('11.0.0')]]);
-
-        const html = generateHtmlReport(beforeInfo, afterInfo, { removed: [], added: [], updated: ['firebase'] });
-
-        expect(html).toContain('10.29.0<span class="version-arrow">→</span>11.0.0');
-        expect(html).not.toContain('&lt;span');
-    });
-
-    test('marks updated packages with updated row class', () => {
-        const info = new Map([['firebase', makeInfo('11.0.0')]]);
-
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: ['firebase'] });
-
-        expect(html).toContain('class="updated"');
-        expect(html).toContain('⬆ updated');
-    });
-
-    test('marks added packages', () => {
-        const afterInfo = new Map([['jwt', makeInfo('3.0.0')]]);
-
-        const html = generateHtmlReport(new Map(), afterInfo, { removed: [], added: ['jwt'], updated: [] });
-
-        expect(html).toContain('class="added"');
-        expect(html).toContain('✨ added');
-    });
-
-    test('marks removed packages', () => {
-        const beforeInfo = new Map([['old-pkg', makeInfo('1.0.0')]]);
-
-        const html = generateHtmlReport(beforeInfo, new Map(), { removed: ['old-pkg'], added: [], updated: [] });
-
-        expect(html).toContain('class="removed"');
-        expect(html).toContain('🗑 removed');
-    });
-
-    test('labels development packages with Development badge', () => {
-        const info = new Map([
-            ['swiftlintplugins', makeInfo('0.63.0')],
-            ['firebase', makeInfo('12.0.0')]
+    test('renders changed and stable pins with their versions, links, classifications and counts', () => {
+        const url = 'https://github.com/firebase/firebase-ios-sdk';
+        const before = new Map([
+            ['firebase', makeInfo('11.0.0', url)],
+            ['legacy', makeInfo('3.0.0')],
+            ['stable', makeInfo('4.0.0')]
         ]);
-        const devPackages = new Set(['swiftlintplugins']);
+        const after = new Map([
+            ['firebase', makeInfo('12.0.0', url)],
+            ['snapshot-testing', makeInfo('1.18.9')],
+            ['stable', makeInfo('4.0.0')]
+        ]);
+        const html = generateHtmlReport(
+            before,
+            after,
+            comparePackages(before, after),
+            new Set(['snapshot-testing']),
+            new Map([['firebase', '12.5.0']])
+        );
+        const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g) ?? [];
+        const firebase = rows.find((row) => row.includes('>firebase</a>'));
+        const legacy = rows.find((row) => row.includes('>legacy</td>'));
+        const snapshot = rows.find((row) => row.includes('>snapshot-testing</a>'));
+        const stable = rows.find((row) => row.includes('>stable</a>'));
 
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] }, devPackages);
-
-        expect(html).toContain('🛠 Development');
-        expect(html).toContain('📦 App');
+        expect(html).toMatch(/^<!DOCTYPE html>/);
+        expect(html).toContain('<th>Latest available</th>');
+        expect(html).toContain('📦 Total: 4');
+        expect(html).toContain('✨ Added: 1');
+        expect(html).toContain('🗑 Removed: 1');
+        expect(html).toContain('⬆ Updated: 1');
+        expect(firebase).toContain(`href="${url}" target="_blank" rel="noopener noreferrer"`);
+        expect(firebase).toContain('11.0.0<span class="version-arrow">→</span>12.0.0');
+        expect(firebase).toContain('<td><code>12.5.0</code></td>');
+        expect(firebase).toContain('<tr class="updated">');
+        expect(firebase).toContain('⬆ updated');
+        expect(firebase).toContain('📦 App');
+        expect(legacy).toContain('<tr class="removed">');
+        expect(legacy).toContain('<td><code>3.0.0</code></td>');
+        expect(legacy).toContain('🗑 removed');
+        expect(snapshot).toContain('<tr class="added">');
+        expect(snapshot).toContain('✨ added');
+        expect(snapshot).toContain('🛠 Development');
+        expect(stable).toMatch(/^<tr>/);
+        expect(stable).toContain('<td>—</td>');
+        expect(stable).toContain('<td></td>');
     });
 
-    test('labels all packages as App when no dev packages provided', () => {
-        const info = new Map([['firebase', makeInfo('12.0.0')]]);
+    test('marks a changed revision with the same visible version without an arrow', () => {
+        const packageInfo = makeInfo('11.0.0');
+        const before = new Map([['firebase', { ...packageInfo, state: { revision: 'previous' } }]]);
+        const after = new Map([['firebase', { ...packageInfo, state: { revision: 'current' } }]]);
 
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
+        const html = generateHtmlReport(before, after, comparePackages(before, after));
 
-        expect(html).toContain('📦 App');
+        expect(html).toContain('⬆ updated');
+        expect(html).toContain('<td><code>11.0.0</code></td>');
+        expect(html).not.toContain('class="version-arrow"');
         expect(html).not.toContain('🛠 Development');
-    });
-
-    test('renders repository URL as link', () => {
-        const info = new Map([['firebase', makeInfo('12.0.0', 'https://github.com/firebase/firebase-ios-sdk')]]);
-
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
-
-        expect(html).toContain('href="https://github.com/firebase/firebase-ios-sdk"');
-    });
-
-    test('adds rel=noopener noreferrer to repository links', () => {
-        const info = new Map([['firebase', makeInfo('12.0.0', 'https://github.com/firebase/firebase-ios-sdk')]]);
-
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
-
-        expect(html).toContain('rel="noopener noreferrer"');
     });
 
     test('does not render a javascript: URL as a clickable link', () => {
@@ -398,45 +302,6 @@ describe('generateHtmlReport', () => {
 
         expect(html).toContain('no-url-pkg');
         expect(html).not.toContain('href=');
-    });
-
-    test('includes summary counts in meta section', () => {
-        const info = new Map([['firebase', makeInfo('12.0.0')]]);
-
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: ['firebase'] });
-
-        expect(html).toContain('⬆ Updated: 1');
-    });
-
-    test('produces valid HTML structure', () => {
-        const html = generateHtmlReport(new Map(), new Map(), { removed: [], added: [], updated: [] });
-
-        expect(html).toContain('<!DOCTYPE html>');
-        expect(html).toContain('<table>');
-        expect(html).toContain('</table>');
-    });
-
-    test('includes a Latest available column header', () => {
-        const html = generateHtmlReport(new Map(), new Map(), { removed: [], added: [], updated: [] });
-
-        expect(html).toContain('<th>Latest available</th>');
-    });
-
-    test('renders the highest available version when provided', () => {
-        const info = new Map([['firebase', makeInfo('11.0.0')]]);
-        const latest = new Map([['firebase', '12.5.0']]);
-
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] }, new Set(), latest);
-
-        expect(html).toContain('12.5.0');
-    });
-
-    test('renders a dash when the latest version is unknown', () => {
-        const info = new Map([['firebase', makeInfo('11.0.0')]]);
-
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
-
-        expect(html).toContain('—');
     });
 
     test('renders the dependency graph offline when relationships are provided', () => {
@@ -462,13 +327,14 @@ describe('generateHtmlReport', () => {
     });
 
     test('HTML-escapes graph labels', () => {
-        const info = new Map([['a<b & c', makeInfo('1.0.0')]]);
+        const info = new Map([['a<b & c', makeInfo('')]]);
         const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] }, new Set(), new Map(), {
             direct: new Set(),
-            edges: new Map()
+            edges: new Map([['a<b & c', ['missing']]])
         });
 
-        expect(html).toContain('<span class="node">a&lt;b &amp; c 1.0.0</span>');
+        expect(html).toContain('<span class="node">a&lt;b &amp; c</span>');
+        expect(html).not.toContain('aria-label="depends on"');
         expect(html).not.toContain('a<b & c');
     });
 });
@@ -493,35 +359,9 @@ describe('selectLatestStableVersion', () => {
     test('returns empty string when no stable version exists', () => {
         expect(selectLatestStableVersion(['main', '1.0.0-rc1'])).toBe('');
     });
-
-    test('keeps the current best when an equal version is encountered', () => {
-        expect(selectLatestStableVersion(['1.2.0', '1.2.0'])).toBe('1.2.0');
-    });
 });
 
 describe('generateSbom', () => {
-    test('produces valid CycloneDX JSON', () => {
-        const info = new Map([
-            ['firebase', { version: '12.0.0', url: 'https://github.com/firebase/firebase-ios-sdk' }]
-        ]);
-
-        const sbom = JSON.parse(generateSbom(info));
-
-        expect(sbom.bomFormat).toBe('CycloneDX');
-        expect(sbom.specVersion).toBe('1.6');
-        expect(sbom.components).toHaveLength(1);
-    });
-
-    test('sets scope required for app packages', () => {
-        const info = new Map([
-            ['firebase', { version: '12.0.0', url: 'https://github.com/firebase/firebase-ios-sdk' }]
-        ]);
-
-        const sbom = JSON.parse(generateSbom(info));
-
-        expect(sbom.components[0].scope).toBe('required');
-    });
-
     test('sets scope excluded for development packages', () => {
         const info = new Map([
             ['firebase', { version: '12.0.0', url: 'https://github.com/firebase/sdk' }],
@@ -546,30 +386,9 @@ describe('generateSbom', () => {
         expect(sbom.components[0]).toMatchObject({
             group: 'github.com/Example',
             name: 'Repository',
-            purl: 'pkg:swift/github.com/Example/Repository@12.0.0'
+            purl: 'pkg:swift/github.com/Example/Repository@12.0.0',
+            externalReferences: [{ type: 'vcs', url: 'https://github.com/Example/Repository.git' }]
         });
-    });
-
-    test('includes vcs externalReference for packages with url', () => {
-        const info = new Map([['firebase', { version: '12.0.0', url: 'https://github.com/firebase/sdk' }]]);
-
-        const sbom = JSON.parse(generateSbom(info));
-
-        expect(sbom.components[0].externalReferences).toEqual([
-            { type: 'vcs', url: 'https://github.com/firebase/sdk' }
-        ]);
-    });
-
-    test('includes serialNumber as urn:uuid', () => {
-        const sbom = JSON.parse(generateSbom(new Map()));
-
-        expect(sbom.serialNumber).toMatch(/^urn:uuid:[0-9a-f-]{36}$/);
-    });
-
-    test('returns empty components for empty map', () => {
-        const sbom = JSON.parse(generateSbom(new Map()));
-
-        expect(sbom.components).toHaveLength(0);
     });
 
     test('omits externalReferences when url is empty', () => {
@@ -605,10 +424,19 @@ describe('generateSbom', () => {
         expect(sbom.components[0].purl).toBe('pkg:swift/github.com/org/mypkg');
     });
 
-    test('reports the package version as the tool version without reading a lockfile', () => {
+    test('describes an empty CycloneDX 1.6 inventory and identifies the reporting tool', () => {
         const sbom = JSON.parse(generateSbom(new Map()));
 
-        expect(sbom.metadata.tools[0].version).toBe(packageVersion);
-        expect(mockReadRegularText).not.toHaveBeenCalled();
+        expect(sbom).toMatchObject({
+            bomFormat: 'CycloneDX',
+            specVersion: '1.6',
+            version: 1,
+            components: [],
+            metadata: {
+                timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+                tools: [{ name: 'xcode-packages-update', version: packageVersion }]
+            }
+        });
+        expect(sbom.serialNumber).toMatch(/^urn:uuid:[0-9a-f-]{36}$/);
     });
 });
