@@ -32,7 +32,6 @@ jobs:
       - name: Save coverage report
         id: coverage-report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         with:
           name: coverage
           path: coverage/lcov.info
