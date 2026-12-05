@@ -13,21 +13,36 @@ function decodeLocation(location: string): string {
     });
 }
 
-/** Discover projects in the selected workspace, resolving group-relative paths within the checkout. */
-export function workspaceProjects(root: string, workspace: string): { projects: string[]; complete: boolean } {
-    const file = safePath(root, path.join(workspace, 'contents.xcworkspacedata'), 'file', true);
-    if (!statIfPresent(file)) return { projects: [], complete: false };
+function hasSharedScheme(root: string, container: string, scheme: string): boolean {
+    try {
+        return Boolean(safePath(root, path.join(container, 'xcshareddata', 'xcschemes', `${scheme}.xcscheme`), 'file'));
+    } catch {
+        return false;
+    }
+}
+
+function workspaceMetadata(root: string, workspace: string): string {
+    return safePath(root, path.join(workspace, 'contents.xcworkspacedata'), 'file', true);
+}
+
+/** Search for a scheme throughout the bounded metadata and collect a limited project list for reports. */
+function inspectWorkspace(root: string, workspace: string, scheme?: string) {
+    let contents: string;
+    try {
+        const file = workspaceMetadata(root, workspace);
+        if (!statIfPresent(file)) return { projects: [], complete: false, schemeFound: false };
+        contents = readRegularText(file, WORKSPACE_MAX_BYTES);
+    } catch (error) {
+        if (scheme !== undefined) throw error;
+        return { projects: [], complete: false, schemeFound: false };
+    }
+
     const workspaceDir = path.dirname(workspace);
     const groups = [workspaceDir];
     const projects = new Set<string>();
-    let remainingReferences = MAX_PROJECT_REFERENCES;
+    let references = 0;
     let complete = true;
-    let contents: string;
-    try {
-        contents = readRegularText(file, WORKSPACE_MAX_BYTES);
-    } catch {
-        throw new Error('Could not read workspace metadata within the file size limit.');
-    }
+    let schemeFound = false;
     const tags = contents
         .replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, '')
         .matchAll(/<(\/?)(Group|FileRef)(?=[\s/>])([^<>]*)>/g);
@@ -39,31 +54,55 @@ export function workspaceProjects(root: string, workspace: string): { projects: 
         const group = groups[groups.length - 1];
         const location = /(?:^|\s)location\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
         const [, kind, relative] = /^(group|container):([\s\S]*)$/.exec(location?.[1] ?? location?.[2] ?? '') ?? [];
-        const decoded = relative && decodeLocation(relative);
+        const decoded = relative === undefined ? undefined : decodeLocation(relative);
         const target =
-            decoded && !path.isAbsolute(decoded)
+            decoded !== undefined && !path.isAbsolute(decoded)
                 ? path.resolve(kind === 'group' ? group : workspaceDir, decoded)
                 : undefined;
         if (tag === 'Group' && !attributes.trimEnd().endsWith('/')) groups.push(target ?? group);
         if (tag !== 'FileRef' || !target || path.extname(target) !== '.xcodeproj') continue;
-        if (remainingReferences-- === 0) return { projects: [...projects], complete: false };
+        const reportable = references++ < MAX_PROJECT_REFERENCES;
+        if (!reportable) {
+            complete = false;
+            if (scheme === undefined || schemeFound) break;
+        }
         try {
-            projects.add(safePath(root, target, 'directory'));
+            const project = safePath(root, target, 'directory');
+            if (reportable) projects.add(project);
+            if (scheme !== undefined && !schemeFound) schemeFound = hasSharedScheme(root, project, scheme);
         } catch {
             complete = false;
         }
     }
-    return { projects: [...projects], complete };
+    return { projects: [...projects], complete, schemeFound };
 }
 
-export function hasSharedScheme(root: string, containers: string[], scheme: string): boolean {
-    return containers.some((container) => {
-        try {
-            return Boolean(
-                safePath(root, path.join(container, 'xcshareddata', 'xcschemes', `${scheme}.xcscheme`), 'file')
-            );
-        } catch {
-            return false;
-        }
-    });
+export function selectXcodeContainer(root: string, input: string, scheme?: string) {
+    const container = safePath(root, path.resolve(root, input), 'directory');
+    const args = scheme === undefined ? ['-project', container] : ['-workspace', container, '-scheme', scheme];
+    const lockfileDirectory = scheme === undefined ? path.join(container, 'project.xcworkspace') : container;
+    const lockfile = safePath(
+        root,
+        path.join(lockfileDirectory, 'xcshareddata', 'swiftpm', 'Package.resolved'),
+        'file',
+        true
+    );
+
+    const workspaceScheme = scheme !== undefined && hasSharedScheme(root, container, scheme);
+    if (workspaceScheme) workspaceMetadata(root, container);
+    const discovery = scheme !== undefined && !workspaceScheme ? inspectWorkspace(root, container, scheme) : undefined;
+    if (discovery && !discovery.schemeFound) {
+        throw new Error(
+            'Scheme was not found in the workspace or its referenced projects. Mark the scheme as shared in Xcode.'
+        );
+    }
+
+    return {
+        args,
+        lockfile,
+        getProjects: () =>
+            scheme === undefined
+                ? { projects: [container], complete: true }
+                : (discovery ?? inspectWorkspace(root, container))
+    };
 }

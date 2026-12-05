@@ -244,21 +244,73 @@ describe('input validation', () => {
         expect(outputs.get('summary')).toContain('1.1.0');
     });
 
-    test('rejects scheme path separators and linked workspace metadata before running Xcode', async () => {
+    test.each([false, true])(
+        'resolves a workspace-local scheme with oversized metadata (HTML enabled: %s)',
+        async (html) => {
+            const workspace = path.join(checkout, 'App.xcworkspace');
+            lockfile = path.join(workspace, 'xcshareddata', 'swiftpm', 'Package.resolved');
+            write(lockfile, resolved('1.0.0'));
+            write(path.join(workspace, 'xcshareddata', 'xcschemes', 'App.xcscheme'), '');
+            write(
+                path.join(workspace, 'contents.xcworkspacedata'),
+                `<Workspace><!--${'x'.repeat(1024 * 1024)}--></Workspace>`
+            );
+            inputs.delete('project_file');
+            inputs.set('workspace_file', workspace);
+            inputs.set('scheme', 'App');
+            if (html) inputs.set('html_report_path', 'report.html');
+
+            await run();
+
+            expect(mockExec).toHaveBeenCalledOnce();
+            if (html) expect(outputs.get('html_report_path')).toBe('report.html');
+        }
+    );
+
+    test('finds a scheme beyond the report project limit in a nested container-relative group', async () => {
         const workspace = path.join(checkout, 'App.xcworkspace');
-        const metadata = path.join(workspace, 'contents.xcworkspacedata');
-        fs.mkdirSync(workspace);
-        const ordinaryFile = path.join(checkout, 'workspace.xml');
-        write(ordinaryFile, '<Workspace/>');
-        fs.symlinkSync(ordinaryFile, metadata);
+        lockfile = path.join(workspace, 'xcshareddata', 'swiftpm', 'Package.resolved');
+        write(lockfile, resolved('1.0.0'));
+        const references = Array.from({ length: 256 }, (_, index) => {
+            const project = `Project${index}.xcodeproj`;
+            fs.mkdirSync(path.join(checkout, project));
+            return `<FileRef location="group:${project}"/>`;
+        });
+        write(
+            path.join(workspace, 'contents.xcworkspacedata'),
+            `<Workspace version="1.0">${references.join('')}
+            <Group name="Modules" location="group:Modules"><Group name="Root" location="container:">
+            <FileRef location="group:App.xcodeproj"/></Group></Group></Workspace>`
+        );
+        write(path.join(checkout, 'App.xcodeproj', 'xcshareddata', 'xcschemes', 'App.xcscheme'), '');
         inputs.delete('project_file');
         inputs.set('workspace_file', workspace);
-        inputs.set('scheme', 'dir/name');
-        await expect(run()).rejects.toThrow('scheme must be a name');
         inputs.set('scheme', 'App');
-        await expect(run()).rejects.toThrow('symbolic links');
-        expect(mockExec).not.toHaveBeenCalled();
+
+        await run();
+
+        expect(mockExec).toHaveBeenCalledOnce();
     });
+
+    test.each([false, true])(
+        'rejects scheme path separators and linked metadata (workspace scheme: %s)',
+        async (localScheme) => {
+            const workspace = path.join(checkout, 'App.xcworkspace');
+            const metadata = path.join(workspace, 'contents.xcworkspacedata');
+            fs.mkdirSync(workspace);
+            const ordinaryFile = path.join(checkout, 'workspace.xml');
+            write(ordinaryFile, '<Workspace/>');
+            fs.symlinkSync(ordinaryFile, metadata);
+            if (localScheme) write(path.join(workspace, 'xcshareddata', 'xcschemes', 'App.xcscheme'), '');
+            inputs.delete('project_file');
+            inputs.set('workspace_file', workspace);
+            inputs.set('scheme', 'dir/name');
+            await expect(run()).rejects.toThrow('scheme must be a name');
+            inputs.set('scheme', 'App');
+            await expect(run()).rejects.toThrow('symbolic links');
+            expect(mockExec).not.toHaveBeenCalled();
+        }
+    );
 });
 
 describe('report publication', () => {

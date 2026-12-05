@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+scripts=$(cd "$(dirname "$0")/../scripts" && pwd)
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GITHUB_REPOSITORY=example/action GITHUB_OUTPUT="$fixture/outputs"
+export RELEASE_APP_SLUG=release-app ACTUAL_APP_SLUG=release-app RELEASE_BOT='release-app[bot]'
+export RELEASE_VERSION=5.0.0 GH_FIXTURE="$fixture/api"
+export PATH="$fixture/bin:$PATH"
+mkdir "$fixture/bin" "$GH_FIXTURE"
+
+cat > "$fixture/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "$1 $2" in
+    'auth setup-git') ;;
+    'api --method')
+        [[ ! -f "$GH_FIXTURE/pr" ]] && echo '[]' || cat "$GH_FIXTURE/pr"
+        ;;
+    'api --paginate')
+        endpoint=${!#}
+        case "$endpoint" in
+            */commits/*/pulls) entry=${endpoint%/pulls}; entry=${entry##*/} ;;
+            */issues/*/comments) entry=${endpoint%/comments}; entry="comments-${entry##*/}" ;;
+            *) exit 2 ;;
+        esac
+        [[ ! -f "$GH_FIXTURE/$entry" ]] && echo '[[]]' || cat "$GH_FIXTURE/$entry"
+        ;;
+    'pr create')
+        [[ ${GH_FAILURE:-} != create && ! -f "$GH_FIXTURE/pr" ]] || exit 1
+        jq -cn --arg bot "$RELEASE_BOT" --arg repo "$GITHUB_REPOSITORY" '
+          [{number: 1, draft: true, user: {type: "Bot", login: $bot}, head: {repo: {full_name: $repo}}}]
+        ' > "$GH_FIXTURE/pr"
+        echo 'https://github.com/example/action/pull/1'
+        ;;
+    'pr comment')
+        [[ ${GH_FAILURE:-} != comment && ! -f "$GH_FIXTURE/comments-$3" ]] || exit 1
+        jq -cn --arg bot "$RELEASE_BOT" --arg body "$5" \
+            '[[{user:{login:$bot,type:"Bot"},$body}]]' > "$GH_FIXTURE/comments-$3"
+        ;;
+    'pr ready')
+        jq -e '.[0].draft' "$GH_FIXTURE/pr" >/dev/null
+        updated=$(jq '.[0].draft = false' "$GH_FIXTURE/pr")
+        printf '%s\n' "$updated" > "$GH_FIXTURE/pr"
+        ;;
+    *) exit 2 ;;
+esac
+STUB
+chmod +x "$fixture/bin/gh"
+
+expect_failure() {
+    if "$@"; then
+        echo "Expected failure: $*" >&2
+        exit 1
+    fi
+}
+
+merge_response() {
+    local sha=$1 head=$2 version=$3 pr=$4
+    jq -cn --arg sha "$sha" --arg head "$head" --arg version "$version" --argjson number "$pr" \
+        --arg repo "$GITHUB_REPOSITORY" --arg bot "$RELEASE_BOT" '
+        [[{state:"closed", merged_at:"date", merge_commit_sha:$sha, $number,
+          base:{ref:"main", repo:{full_name:$repo}},
+          head:{ref:("release/v" + $version), sha:$head, repo:{full_name:$repo}},
+          user:{type:"Bot", login:$bot}}]]
+        ' > "$GH_FIXTURE/$sha"
+}
+
+git init -q --bare --initial-branch=main "$fixture/origin.git"
+git init -q --initial-branch=main "$fixture/worktree"
+cd "$fixture/worktree"
+git config user.name 'Release Fixture'
+git config user.email 'fixture@example.com'
+git remote add origin "$fixture/origin.git"
+echo '{"version":"4.0.10"}' > package.json
+git add package.json
+git commit -qm base
+base=$(git rev-parse HEAD)
+git push -q origin main
+
+git switch -q --detach
+echo '{"version":"5.0.0"}' > package.json
+git commit -qam 'release: v5.0.0'
+authorized=$(git rev-parse HEAD)
+expect_failure env GH_FAILURE=create bash "$scripts/open-release-pr.sh"
+GIT_COMMITTER_DATE=2020-01-01T00:00:00Z git commit -q --amend --no-edit
+retry=$(git rev-parse HEAD)
+[[ "$retry" != "$authorized" ]]
+expect_failure env GH_FAILURE=comment bash "$scripts/open-release-pr.sh"
+bash "$scripts/open-release-pr.sh"
+bash "$scripts/open-release-pr.sh"
+[[ "$(git ls-remote origin refs/heads/release/v5.0.0 | cut -f 1)" == "$authorized" ]]
+jq -e --arg body "Release request 5.0.0 $authorized" '.[0][0].body == $body' "$GH_FIXTURE/comments-1" >/dev/null
+
+git switch -q main
+echo update > changelog
+git add changelog
+git commit -qm 'docs: update main'
+git push -q origin main
+git switch -q -c release-fixture "$authorized"
+git merge -q --no-edit main
+updated_head=$(git rev-parse HEAD)
+git push -q origin "$updated_head:refs/heads/release/v5.0.0"
+git switch -q --detach "$retry"
+expect_failure bash "$scripts/open-release-pr.sh"
+[[ "$(git ls-remote origin refs/heads/release/v5.0.0 | cut -f 1)" == "$updated_head" ]]
+
+git switch -q main
+git merge -q --no-ff --no-edit release-fixture
+merge=$(git rev-parse HEAD)
+merge_response "$merge" "$updated_head" 5.0.0 1
+
+git switch -q -c release-fixture-next
+echo '{"version":"5.0.1"}' > package.json
+git commit -qam 'release: v5.0.1'
+next_head=$(git rev-parse HEAD)
+git switch -q main
+git merge -q --no-ff --no-edit release-fixture-next
+next_merge=$(git rev-parse HEAD)
+merge_response "$next_merge" "$next_head" 5.0.1 2
+gh pr comment 2 --body "Release request 5.0.1 $next_head"
+
+git commit -q --allow-empty -m 'docs: ordinary commit after releases'
+export GITHUB_SHA
+GITHUB_SHA=$(git rev-parse HEAD)
+: > "$GITHUB_OUTPUT"
+GITHUB_EVENT_NAME=push PUSH_BEFORE="$base" bash "$scripts/find-releases.sh"
+jq -e --arg sha "$merge" --arg next "$next_merge" '
+    .include == [{$sha, version:"5.0.0", authorized:true}, {sha:$next, version:"5.0.1", authorized:true}]
+' < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
+
+: > "$GITHUB_OUTPUT"
+GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$merge" bash "$scripts/find-releases.sh"
+jq -e --arg sha "$merge" '.include == [{$sha, version:"5.0.0", authorized:true}]' \
+    < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
+expect_failure env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$GITHUB_SHA" bash "$scripts/find-releases.sh"
+
+: > "$GITHUB_OUTPUT"
+GITHUB_EVENT_NAME=push PUSH_BEFORE="$next_merge" bash "$scripts/find-releases.sh"
+[[ ! -s "$GITHUB_OUTPUT" ]]
+
+merge_response "$merge" "$retry" 5.0.0 1
+GITHUB_EVENT_NAME=push PUSH_BEFORE="$base" bash "$scripts/find-releases.sh"
+jq -e '[.include[].authorized] == [false, true]' < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
+expect_failure env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$merge" bash "$scripts/find-releases.sh"
+
+echo 'Release workflow checks passed.'

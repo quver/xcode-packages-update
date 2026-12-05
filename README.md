@@ -11,7 +11,7 @@
 
 </div>
 
-A GitHub Action that resolves Xcode Swift Package Manager dependencies and reports what changed. Optionally generates an **HTML dependency report**, a **CycloneDX SBOM**, and classifies packages as **App** or **Development** automatically.
+A GitHub Action that resolves Xcode Swift Package Manager dependencies and reports what changed. It can generate an **HTML dependency report** and a **CycloneDX SBOM**.
 
 ## Features
 
@@ -19,16 +19,18 @@ A GitHub Action that resolves Xcode Swift Package Manager dependencies and repor
 - Outputs a human-readable summary suitable for PR descriptions
 - **HTML report** — full dependency table with version diffs, repo links, type badge, and change status
 - **CycloneDX 1.6 SBOM** — machine-readable bill of materials with proper PURL identifiers
-- **Automatic dev/app classification** — scans `Package.swift` files and `project.pbxproj` to distinguish test frameworks and build-tool plugins from production dependencies, no configuration required
+- **Automatic HTML classification** — labels packages used only by test targets in the selected Xcode projects as Development
 
 ## Usage
+
+The examples target v5.0.0. For existing v4 workflows, see [the migration guide](#migrate-from-v4-to-v500).
 
 ### With an Xcode project
 
 ```yaml
 - name: Resolve dependencies
   id: resolution
-  uses: quver/xcode-packages-update@v3
+  uses: quver/xcode-packages-update@v5
   with:
     project_file: 'MyApp.xcodeproj'
     html_report_path: '${{ runner.temp }}/spm-report/deps.html'
@@ -50,7 +52,7 @@ A GitHub Action that resolves Xcode Swift Package Manager dependencies and repor
 ```yaml
 - name: Resolve dependencies
   id: resolution
-  uses: quver/xcode-packages-update@v3
+  uses: quver/xcode-packages-update@v5
   with:
     workspace_file: 'MyApp.xcworkspace'
     scheme: 'MyApp'
@@ -91,7 +93,7 @@ jobs:
 
       - name: Resolve and report dependencies
         id: spm
-        uses: quver/xcode-packages-update@v3
+        uses: quver/xcode-packages-update@v5
         with:
           project_file: 'MyApp.xcodeproj'
           html_report_path: '${{ runner.temp }}/spm-report/deps.html'
@@ -123,16 +125,16 @@ After v5.0.0 is published, update the action reference from `quver/xcode-package
 
 ### Project and report paths
 
-- Keep the selected Xcode project or workspace, its lockfile, and referenced projects used for shared scheme discovery inside the checkout. Use regular files and directories for these paths.
+- Keep the selected Xcode project or workspace, its lockfile, and referenced projects used for shared scheme discovery inside the checkout. Point `project_file` or `workspace_file` at the actual directory when your checkout contains a symbolic link to it.
 - Write HTML and SBOM reports inside the checkout or `RUNNER_TEMP`. Upload the exact paths returned by the action after the report step succeeds.
 - Treat `temporary_packages_dir_path` as a base path. The action creates and cleans up a separate directory with a unique suffix for each invocation.
 - Repair or regenerate an invalid historical `Package.resolved` with Xcode before upgrading. v5 stops before resolution if it cannot validate an existing lockfile.
 
 ### Dependency changes and SBOM
 
-- Keep using `dependenciesChanged` to decide whether to open a dependency update PR. It also becomes `true` when the resolved repository, branch, or commit changes at the same release version.
-- Use `summary` as Markdown for the PR body. Its package names and versions are rendered as inline code, and long summaries include an omitted-changes count. If a script needs structured pin data, read `Package.resolved` directly.
-- List development-only packages in `development_packages` to keep them excluded in the SBOM. All other components default to `required`. Update SBOM readers to accept omitted `version` and `purl` fields. The resolved commit and branch are recorded separately when available.
+- Keep using `dependenciesChanged` to decide whether to open a dependency update PR. It also becomes `true` when the resolved repository, branch, or commit changes at the same release version. GitHub repository URLs are equivalent with or without the trailing `.git` suffix.
+- Use `summary` as Markdown for the PR body. Its package names and versions are rendered as inline code, and long summaries include an omitted-changes count. For structured pin data, read `Package.resolved` directly.
+- List development-only packages in `development_packages` to keep them excluded in the SBOM. All other components default to `required`. Swift components with a PURL use the repository name and namespace in `name` and `group`. Update SBOM readers to accept omitted `group`, `version` and `purl` fields. The resolved commit and branch are recorded separately when available.
 - The HTML graph works offline and shows inferred relationships from the selected projects and resolved checkouts. Automatic Development labels are limited to dependencies identified in test targets of those Xcode projects.
 
 ```yaml
@@ -145,6 +147,11 @@ After v5.0.0 is published, update the action reference from `quver/xcode-package
     sbom_path: '${{ runner.temp }}/spm-report/sbom.json'
     development_packages: |
       swift-snapshot-testing
+
+- name: Print dependency changes
+  env:
+    SUMMARY: ${{ steps.resolution.outputs.summary }}
+  run: printf '%s\n' "$SUMMARY"
 ```
 
 Maintainers of this repository should also follow the [Release and Codecov environment setup](CONTRIBUTING.md#releasing).
@@ -189,9 +196,9 @@ The dependency graph works offline. It shows inferred relationships from the sel
 
 When `sbom_path` is set, the action writes a [CycloneDX 1.6](https://cyclonedx.org/specification/overview/) JSON SBOM. Each component includes:
 
-- `name` — package identity from `Package.resolved`
+- `name` and optional `group` — repository name and namespace for Swift components with a PURL. Other components use the package identity from `Package.resolved` as their name.
 - `version` — released package version, when present
-- `purl` — Swift Package URL when the repository and version have a valid representation
+- `purl` — Swift Package URL when the repository can be represented, with a version when available
 - `scope` — `required` by default, or `excluded` for explicitly configured development packages
 - `externalReferences` — VCS URL with authentication details removed
 - Resolved commit and branch metadata, when available
@@ -207,7 +214,7 @@ The HTML report can identify packages linked only to test targets in the selecte
 Set `development_packages` to choose which packages the report labels Development and which components the SBOM marks `excluded`:
 
 ```yaml
-- uses: quver/xcode-packages-update@v3
+- uses: quver/xcode-packages-update@v5
   with:
     project_file: 'MyApp.xcodeproj'
     html_report_path: 'artifacts/deps.html'

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { repositoryGraphKey, type PackageInfo } from './packages.js';
+import type { PackageInfo } from './packages.js';
+import { repositoryGraphKey } from './repository-url.js';
 import { readRegularText, safePath } from './safe-files.js';
 
 const MAX_PROJECT_BYTES = 2 * 1024 * 1024;
@@ -369,6 +370,7 @@ export function buildDependencyGraph(
             continue;
         }
         seen.add(identity);
+        if (edgeCount === MAX_EDGES) continue;
 
         try {
             const directory = safePath(root, path.join(checkoutsDir, subpath), 'directory');

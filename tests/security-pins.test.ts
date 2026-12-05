@@ -2,7 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { comparePackages, generateSbom, getPackagesWithInfo, shareableRepositoryUrl } from '../src/packages.js';
+import { comparePackages, getPackagesWithInfo } from '../src/packages.js';
+import { generateSbom } from '../src/report-sbom.js';
 
 const revision = '0123456789abcdef0123456789abcdef01234567';
 const otherRevision = '0123456abcdef0123456789abcdef0123456789a';
@@ -44,6 +45,27 @@ describe('lockfile reporting checks', () => {
         ]);
     });
 
+    test('ignores a GitHub .git suffix but detects a changed endpoint or revision', () => {
+        const state = { version: '1.0.0', revision };
+        const github = 'https://github.com/team/project';
+        const before = parsePins(state, `${github}.git`);
+
+        expect(comparePackages(before, parsePins(state, github)).updated).toEqual([]);
+        expect(comparePackages(parsePins(state, github), before).updated).toEqual([]);
+        expect(comparePackages(before, parsePins({ ...state, revision: otherRevision }, github)).updated).toEqual([
+            'project'
+        ]);
+        expect(comparePackages(before, parsePins(state, 'https://github.com/elsewhere/project.git')).updated).toEqual([
+            'project'
+        ]);
+        expect(comparePackages(parsePins(state, github + '?'), parsePins(state, github + '?.git')).updated).toEqual([
+            'project'
+        ]);
+        expect(
+            comparePackages(parsePins(state, location), parsePins(state, location.replace(/\.git$/, ''))).updated
+        ).toEqual(['project']);
+    });
+
     test('uses the full branch revision for comparison and separate provenance in the SBOM', () => {
         const before = parsePins({ branch: 'release/1.0', revision });
         const after = parsePins({ branch: 'release/1.0', revision: otherRevision });
@@ -66,7 +88,6 @@ describe('lockfile reporting checks', () => {
         const raw = generateSbom(parsePins(state, input));
         const { components } = JSON.parse(raw);
 
-        expect(shareableRepositoryUrl(input)).toBe(location);
         expect(components[0].version).toBe('1.0.0');
         expect(components[0].pedigree.commits).toEqual([{ uid: revision }]);
         expect(components[0].externalReferences).toEqual([{ type: 'vcs', url: location }]);

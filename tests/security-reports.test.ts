@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { comparePackages, generateHtmlReport, type PackageInfo } from '../src/packages.js';
+import { comparePackages, type PackageInfo } from '../src/packages.js';
+import { generateHtmlReport } from '../src/report-html.js';
 import { getLatestVersions } from '../src/report-git.js';
 import { buildDependencyGraph, detectDevPackages, scanSelectedProjects } from '../src/report-graph.js';
 

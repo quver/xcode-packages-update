@@ -1491,36 +1491,36 @@ var require_diagnostics = __commonJS({
       const debuglog = fetchDebuglog.enabled ? fetchDebuglog : undiciDebugLog;
       diagnosticsChannel.channel("undici:client:beforeConnect").subscribe((evt) => {
         const {
-          connectParams: { version, protocol, port, host }
+          connectParams: { version: version2, protocol, port, host }
         } = evt;
         debuglog(
           "connecting to %s using %s%s",
           `${host}${port ? `:${port}` : ""}`,
           protocol,
-          version
+          version2
         );
       });
       diagnosticsChannel.channel("undici:client:connected").subscribe((evt) => {
         const {
-          connectParams: { version, protocol, port, host }
+          connectParams: { version: version2, protocol, port, host }
         } = evt;
         debuglog(
           "connected to %s using %s%s",
           `${host}${port ? `:${port}` : ""}`,
           protocol,
-          version
+          version2
         );
       });
       diagnosticsChannel.channel("undici:client:connectError").subscribe((evt) => {
         const {
-          connectParams: { version, protocol, port, host },
+          connectParams: { version: version2, protocol, port, host },
           error: error2
         } = evt;
         debuglog(
           "connection to %s using %s%s errored - %s",
           `${host}${port ? `:${port}` : ""}`,
           protocol,
-          version,
+          version2,
           error2.message
         );
       });
@@ -1569,31 +1569,31 @@ var require_diagnostics = __commonJS({
         const debuglog = undiciDebugLog.enabled ? undiciDebugLog : websocketDebuglog;
         diagnosticsChannel.channel("undici:client:beforeConnect").subscribe((evt) => {
           const {
-            connectParams: { version, protocol, port, host }
+            connectParams: { version: version2, protocol, port, host }
           } = evt;
           debuglog(
             "connecting to %s%s using %s%s",
             host,
             port ? `:${port}` : "",
             protocol,
-            version
+            version2
           );
         });
         diagnosticsChannel.channel("undici:client:connected").subscribe((evt) => {
           const {
-            connectParams: { version, protocol, port, host }
+            connectParams: { version: version2, protocol, port, host }
           } = evt;
           debuglog(
             "connected to %s%s using %s%s",
             host,
             port ? `:${port}` : "",
             protocol,
-            version
+            version2
           );
         });
         diagnosticsChannel.channel("undici:client:connectError").subscribe((evt) => {
           const {
-            connectParams: { version, protocol, port, host },
+            connectParams: { version: version2, protocol, port, host },
             error: error2
           } = evt;
           debuglog(
@@ -1601,7 +1601,7 @@ var require_diagnostics = __commonJS({
             host,
             port ? `:${port}` : "",
             protocol,
-            version,
+            version2,
             error2.message
           );
         });
@@ -20404,7 +20404,7 @@ var import_os3 = __toESM(require("os"), 1);
 var import_path5 = __toESM(require("path"), 1);
 var import_string_decoder = require("string_decoder");
 
-// src/project-paths.ts
+// src/packages.ts
 var import_path2 = __toESM(require("path"), 1);
 
 // src/safe-files.ts
@@ -20475,7 +20475,128 @@ function writeReport(root, file, content) {
   }
 }
 
+// src/repository-url.ts
+function parseRepositoryUrl(location) {
+  if (/[\p{Cc}]/u.test(location)) return void 0;
+  const scp = /^([\w.-]+)@([\w.-]+|\[[0-9a-f:]+\]):([^?#]+)$/i.exec(location);
+  const url = scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3].replace(/^\//, "")}` : location;
+  if (!/^(?:https?|ssh|git):\/\//i.test(url)) return void 0;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function redactRepositoryUrl(parsed) {
+  if (!parsed) return void 0;
+  parsed.username = "";
+  parsed.password = "";
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.href;
+}
+function normalizeRepositoryPath(pathname) {
+  return pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+}
+function repositoryGraphKey(location) {
+  const parsed = parseRepositoryUrl(location);
+  if (!parsed) return void 0;
+  const authority = `${parsed.username ? `${parsed.username}@` : ""}${parsed.host.toLowerCase()}`;
+  return `${parsed.protocol}//${authority}${normalizeRepositoryPath(parsed.pathname)}${parsed.search}${parsed.hash}`;
+}
+
+// src/packages.ts
+var MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
+var MAX_PINS = 1e4;
+var MAX_PIN_FIELD_LENGTH = 8192;
+var INVALID_LOCKFILE = "Package.resolved has an unsupported or invalid format.";
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function pinString(value) {
+  if (value === void 0 || value === null) return void 0;
+  if (typeof value !== "string" || value.length > MAX_PIN_FIELD_LENGTH) throw new Error(INVALID_LOCKFILE);
+  return value;
+}
+function parseResolved(filePath) {
+  let content;
+  try {
+    content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
+  } catch {
+    throw new Error("Unable to read Package.resolved as a bounded regular file.");
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error(INVALID_LOCKFILE);
+  }
+  if (!isRecord(parsed)) throw new Error(INVALID_LOCKFILE);
+  const schema = parsed.version;
+  if ((schema === 1 || schema === void 0) && !("pins" in parsed) && isRecord(parsed.object)) {
+    if (Array.isArray(parsed.object.pins)) return { pins: parsed.object.pins, legacy: true };
+  }
+  if ((schema === 2 || schema === 3 || schema === void 0) && !("object" in parsed)) {
+    if (Array.isArray(parsed.pins)) return { pins: parsed.pins, legacy: false };
+  }
+  throw new Error(INVALID_LOCKFILE);
+}
+function resolveVersion(state) {
+  if (state.version) return state.version;
+  if (state.branch) {
+    return state.revision ? `${state.branch}+${state.revision.slice(0, 7)}` : state.branch;
+  }
+  return state.revision ?? "";
+}
+function getPackagesWithInfo(filePath) {
+  const { pins, legacy } = parseResolved(filePath);
+  if (pins.length > MAX_PINS) throw new Error("Package.resolved exceeds the supported number of pins.");
+  const packages = /* @__PURE__ */ new Map();
+  for (const pin of pins) {
+    if (!isRecord(pin)) throw new Error(INVALID_LOCKFILE);
+    if (pin.state !== void 0 && pin.state !== null && !isRecord(pin.state)) throw new Error(INVALID_LOCKFILE);
+    const url = pinString(legacy ? pin.repositoryURL : pin.location) ?? "";
+    const identity = legacy ? identityFromLegacyUrl(url) ?? pinString(pin.package)?.toLowerCase() : pinString(pin.identity)?.toLowerCase();
+    if (!identity || packages.has(identity)) throw new Error(INVALID_LOCKFILE);
+    const state = {
+      version: pinString(pin.state?.version),
+      branch: pinString(pin.state?.branch),
+      revision: pinString(pin.state?.revision)
+    };
+    const kind = legacy ? import_path2.default.isAbsolute(url) ? "localSourceControl" : "remoteSourceControl" : pinString(pin.kind);
+    packages.set(identity, { version: resolveVersion(state), url, state, kind });
+  }
+  return packages;
+}
+function sameRepository(before, after) {
+  if (before === after) return true;
+  const [plain, suffixed] = before.length < after.length ? [before, after] : [after, before];
+  if (suffixed !== `${plain}.git` || !/[/:][\w.-]+\/[\w.-]+$/.test(plain) || /[?#]/.test(plain)) return false;
+  const url = parseRepositoryUrl(plain);
+  return url?.hostname.toLowerCase() === "github.com" && !url.port && /^\/[\w.-]+\/[\w.-]+$/.test(url.pathname);
+}
+function samePin(before, after) {
+  return before.kind === after.kind && (before.state?.version ?? before.version) === (after.state?.version ?? after.version) && before.state?.branch === after.state?.branch && before.state?.revision === after.state?.revision && sameRepository(before.url, after.url);
+}
+function comparePackages(before, after) {
+  const removed = [...before.keys()].filter((k) => !after.has(k));
+  const added = [];
+  const updated = [];
+  for (const [identity, current] of after) {
+    const previous = before.get(identity);
+    if (previous === void 0) added.push(identity);
+    else if (!samePin(previous, current)) updated.push(identity);
+  }
+  return { removed, added, updated };
+}
+function identityFromLegacyUrl(url) {
+  const repositoryPath = parseRepositoryUrl(url)?.pathname ?? (import_path2.default.isAbsolute(url) ? url : void 0);
+  if (repositoryPath) return import_path2.default.basename(normalizeRepositoryPath(repositoryPath)).toLowerCase() || void 0;
+}
+
 // src/project-paths.ts
+var import_path3 = __toESM(require("path"), 1);
 var WORKSPACE_MAX_BYTES = 1024 * 1024;
 var MAX_PROJECT_REFERENCES = 256;
 var XML_ENTITIES = { amp: "&", apos: "'", gt: ">", lt: "<", quot: '"' };
@@ -20486,20 +20607,32 @@ function decodeLocation(location) {
     return code <= 1114111 ? String.fromCodePoint(code) : original;
   });
 }
-function workspaceProjects(root, workspace) {
-  const file = safePath(root, import_path2.default.join(workspace, "contents.xcworkspacedata"), "file", true);
-  if (!statIfPresent(file)) return { projects: [], complete: false };
-  const workspaceDir = import_path2.default.dirname(workspace);
-  const groups = [workspaceDir];
-  const projects = /* @__PURE__ */ new Set();
-  let remainingReferences = MAX_PROJECT_REFERENCES;
-  let complete = true;
+function hasSharedScheme(root, container, scheme) {
+  try {
+    return Boolean(safePath(root, import_path3.default.join(container, "xcshareddata", "xcschemes", `${scheme}.xcscheme`), "file"));
+  } catch {
+    return false;
+  }
+}
+function workspaceMetadata(root, workspace) {
+  return safePath(root, import_path3.default.join(workspace, "contents.xcworkspacedata"), "file", true);
+}
+function inspectWorkspace(root, workspace, scheme) {
   let contents;
   try {
+    const file = workspaceMetadata(root, workspace);
+    if (!statIfPresent(file)) return { projects: [], complete: false, schemeFound: false };
     contents = readRegularText(file, WORKSPACE_MAX_BYTES);
-  } catch {
-    throw new Error("Could not read workspace metadata within the file size limit.");
+  } catch (error2) {
+    if (scheme !== void 0) throw error2;
+    return { projects: [], complete: false, schemeFound: false };
   }
+  const workspaceDir = import_path3.default.dirname(workspace);
+  const groups = [workspaceDir];
+  const projects = /* @__PURE__ */ new Set();
+  let references = 0;
+  let complete = true;
+  let schemeFound = false;
   const tags = contents.replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").matchAll(/<(\/?)(Group|FileRef)(?=[\s/>])([^<>]*)>/g);
   for (const [, closing, tag, attributes] of tags) {
     if (closing) {
@@ -20509,29 +20642,48 @@ function workspaceProjects(root, workspace) {
     const group = groups[groups.length - 1];
     const location = /(?:^|\s)location\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
     const [, kind, relative2] = /^(group|container):([\s\S]*)$/.exec(location?.[1] ?? location?.[2] ?? "") ?? [];
-    const decoded = relative2 && decodeLocation(relative2);
-    const target = decoded && !import_path2.default.isAbsolute(decoded) ? import_path2.default.resolve(kind === "group" ? group : workspaceDir, decoded) : void 0;
+    const decoded = relative2 === void 0 ? void 0 : decodeLocation(relative2);
+    const target = decoded !== void 0 && !import_path3.default.isAbsolute(decoded) ? import_path3.default.resolve(kind === "group" ? group : workspaceDir, decoded) : void 0;
     if (tag === "Group" && !attributes.trimEnd().endsWith("/")) groups.push(target ?? group);
-    if (tag !== "FileRef" || !target || import_path2.default.extname(target) !== ".xcodeproj") continue;
-    if (remainingReferences-- === 0) return { projects: [...projects], complete: false };
+    if (tag !== "FileRef" || !target || import_path3.default.extname(target) !== ".xcodeproj") continue;
+    const reportable = references++ < MAX_PROJECT_REFERENCES;
+    if (!reportable) {
+      complete = false;
+      if (scheme === void 0 || schemeFound) break;
+    }
     try {
-      projects.add(safePath(root, target, "directory"));
+      const project = safePath(root, target, "directory");
+      if (reportable) projects.add(project);
+      if (scheme !== void 0 && !schemeFound) schemeFound = hasSharedScheme(root, project, scheme);
     } catch {
       complete = false;
     }
   }
-  return { projects: [...projects], complete };
+  return { projects: [...projects], complete, schemeFound };
 }
-function hasSharedScheme(root, containers, scheme) {
-  return containers.some((container) => {
-    try {
-      return Boolean(
-        safePath(root, import_path2.default.join(container, "xcshareddata", "xcschemes", `${scheme}.xcscheme`), "file")
-      );
-    } catch {
-      return false;
-    }
-  });
+function selectXcodeContainer(root, input, scheme) {
+  const container = safePath(root, import_path3.default.resolve(root, input), "directory");
+  const args = scheme === void 0 ? ["-project", container] : ["-workspace", container, "-scheme", scheme];
+  const lockfileDirectory = scheme === void 0 ? import_path3.default.join(container, "project.xcworkspace") : container;
+  const lockfile = safePath(
+    root,
+    import_path3.default.join(lockfileDirectory, "xcshareddata", "swiftpm", "Package.resolved"),
+    "file",
+    true
+  );
+  const workspaceScheme = scheme !== void 0 && hasSharedScheme(root, container, scheme);
+  if (workspaceScheme) workspaceMetadata(root, container);
+  const discovery = scheme !== void 0 && !workspaceScheme ? inspectWorkspace(root, container, scheme) : void 0;
+  if (discovery && !discovery.schemeFound) {
+    throw new Error(
+      "Scheme was not found in the workspace or its referenced projects. Mark the scheme as shared in Xcode."
+    );
+  }
+  return {
+    args,
+    lockfile,
+    getProjects: () => scheme === void 0 ? { projects: [container], complete: true } : discovery ?? inspectWorkspace(root, container)
+  };
 }
 
 // src/report-git.ts
@@ -20625,20 +20777,23 @@ function lookupVersion(repository, timeoutMs) {
   });
 }
 async function getLatestVersions(packages) {
-  const candidates = [...packages].filter(
-    ([, { url }]) => /^(?:https?:\/\/|(?:ssh|git):\/\/|[\w.-]+@[\w.-]+:)/i.test(url)
-  );
+  const candidates = [];
+  for (const candidate of packages) {
+    if (!/^(?:https?:\/\/|(?:ssh|git):\/\/|[\w.-]+@[\w.-]+:)/i.test(candidate[1].url)) continue;
+    candidates.push(candidate);
+    if (candidates.length === MAX_QUERIES) break;
+  }
   const results = /* @__PURE__ */ new Map();
   const deadline = performance.now() + LOOKUP_DEADLINE_MS;
   let next = 0;
   async function worker() {
-    while (next < Math.min(candidates.length, MAX_QUERIES)) {
+    while (next < candidates.length) {
       const remaining = deadline - performance.now();
       if (remaining <= 0) return;
       const [identity, { url }] = candidates[next++];
       try {
-        const version = await lookupVersion(url, Math.min(QUERY_TIMEOUT_MS, remaining));
-        if (version) results.set(identity, version);
+        const version2 = await lookupVersion(url, Math.min(QUERY_TIMEOUT_MS, remaining));
+        if (version2) results.set(identity, version2);
       } catch {
       }
     }
@@ -20650,318 +20805,6 @@ async function getLatestVersions(packages) {
 // src/report-graph.ts
 var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
-
-// src/packages.ts
-var import_crypto = require("crypto");
-var import_path3 = __toESM(require("path"), 1);
-var MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
-var MAX_PINS = 1e4;
-var MAX_PIN_FIELD_LENGTH = 8192;
-var INVALID_LOCKFILE = "Package.resolved has an unsupported or invalid format.";
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function pinString(value) {
-  if (value === void 0 || value === null) return void 0;
-  if (typeof value !== "string" || value.length > MAX_PIN_FIELD_LENGTH) throw new Error(INVALID_LOCKFILE);
-  return value;
-}
-function parseResolved(filePath) {
-  let content;
-  try {
-    content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
-  } catch {
-    throw new Error("Unable to read Package.resolved as a bounded regular file.");
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    throw new Error(INVALID_LOCKFILE);
-  }
-  if (!isRecord(parsed)) throw new Error(INVALID_LOCKFILE);
-  const schema = parsed.version;
-  if ((schema === 1 || schema === void 0) && !("pins" in parsed) && isRecord(parsed.object)) {
-    if (Array.isArray(parsed.object.pins)) return { pins: parsed.object.pins, legacy: true };
-  }
-  if ((schema === 2 || schema === 3 || schema === void 0) && !("object" in parsed)) {
-    if (Array.isArray(parsed.pins)) return { pins: parsed.pins, legacy: false };
-  }
-  throw new Error(INVALID_LOCKFILE);
-}
-function resolveVersion(state) {
-  if (state.version) return state.version;
-  if (state.branch) {
-    return state.revision ? `${state.branch}+${state.revision.slice(0, 7)}` : state.branch;
-  }
-  return state.revision ?? "";
-}
-function getPackagesWithInfo(filePath) {
-  const { pins, legacy } = parseResolved(filePath);
-  if (pins.length > MAX_PINS) throw new Error("Package.resolved exceeds the supported number of pins.");
-  const packages = /* @__PURE__ */ new Map();
-  for (const pin of pins) {
-    if (!isRecord(pin)) throw new Error(INVALID_LOCKFILE);
-    if (pin.state !== void 0 && pin.state !== null && !isRecord(pin.state)) throw new Error(INVALID_LOCKFILE);
-    const url = pinString(legacy ? pin.repositoryURL : pin.location) ?? "";
-    const identity = legacy ? identityFromLegacyUrl(url) ?? pinString(pin.package)?.toLowerCase() : pinString(pin.identity)?.toLowerCase();
-    if (!identity || packages.has(identity)) throw new Error(INVALID_LOCKFILE);
-    const state = {
-      version: pinString(pin.state?.version),
-      branch: pinString(pin.state?.branch),
-      revision: pinString(pin.state?.revision)
-    };
-    const kind = legacy ? import_path3.default.isAbsolute(url) ? "localSourceControl" : "remoteSourceControl" : pinString(pin.kind);
-    packages.set(identity, { version: resolveVersion(state), url, state, kind });
-  }
-  return packages;
-}
-function samePin(before, after) {
-  if (typeof before === "string" || typeof after === "string") return before === after;
-  return before.url === after.url && before.kind === after.kind && (before.state?.version ?? before.version) === (after.state?.version ?? after.version) && before.state?.branch === after.state?.branch && before.state?.revision === after.state?.revision;
-}
-function comparePackages(before, after) {
-  const removed = [...before.keys()].filter((k) => !after.has(k));
-  const added = [];
-  const updated = [];
-  for (const [identity, current] of after) {
-    const previous = before.get(identity);
-    if (previous === void 0) added.push(identity);
-    else if (!samePin(previous, current)) updated.push(identity);
-  }
-  return { removed, added, updated };
-}
-function identityFromLegacyUrl(url) {
-  const repositoryPath = parseRepositoryUrl(url)?.pathname ?? (import_path3.default.isAbsolute(url) ? url : void 0);
-  if (repositoryPath) return import_path3.default.basename(normalizeRepositoryPath(repositoryPath)).toLowerCase() || void 0;
-}
-var HTML_STYLES = `
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 2rem; color: #1d1d1f; }
-  h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
-  .meta { font-size: 0.875rem; color: #6e6e73; margin-bottom: 1.5rem; }
-  .meta span { margin-right: 1.5rem; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-  th { background: #f5f5f7; text-align: left; padding: 10px 12px; border-bottom: 2px solid #d1d1d6; }
-  td { padding: 9px 12px; border-bottom: 1px solid #e5e5ea; vertical-align: middle; }
-  tr:hover td { background: #f9f9f9; }
-  tr.added td { background: #e6f9ec; }
-  tr.removed td { background: #fde8e8; text-decoration: line-through; color: #6e6e73; }
-  tr.updated td { background: #fff8e6; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.78rem; font-weight: 500; }
-  .badge-app { background: #e3f2fd; color: #1565c0; }
-  .badge-dev { background: #f3e5f5; color: #7b1fa2; }
-  .badge-added { background: #e6f9ec; color: #2e7d32; }
-  .badge-removed { background: #fde8e8; color: #c62828; }
-  .badge-updated { background: #fff8e6; color: #e65100; }
-  a { color: #0071e3; text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .version-arrow { color: #6e6e73; margin: 0 4px; }
-  h2 { font-size: 1.2rem; margin-top: 2.5rem; margin-bottom: 0.25rem; }
-  .graph-legend { font-size: 0.8rem; color: #6e6e73; margin-bottom: 0.75rem; }
-  .graph { padding: 0; list-style: none; }
-  .graph li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
-  .graph .node { background: #f5f5f7; border-radius: 0.3rem; padding: 0.2rem 0.5rem; overflow-wrap: anywhere; }
-  .graph .direct { background: #e3f2fd; color: #1565c0; }
-`.trim();
-function classifyChanges(compare) {
-  const kinds = /* @__PURE__ */ new Map();
-  for (const identity of compare.added) kinds.set(identity, "added");
-  for (const identity of compare.removed) kinds.set(identity, "removed");
-  for (const identity of compare.updated) kinds.set(identity, "updated");
-  return kinds;
-}
-function typeBadge(identity, devPackages) {
-  return devPackages.has(identity) ? '<span class="badge badge-dev">\u{1F6E0} Development</span>' : '<span class="badge badge-app">\u{1F4E6} App</span>';
-}
-function changeBadge(kind) {
-  switch (kind) {
-    case "added":
-      return '<span class="badge badge-added">\u2728 added</span>';
-    case "removed":
-      return '<span class="badge badge-removed">\u{1F5D1} removed</span>';
-    case "updated":
-      return '<span class="badge badge-updated">\u2B06 updated</span>';
-    default:
-      return "";
-  }
-}
-function rowClass(kind) {
-  return kind ? ` class="${kind}"` : "";
-}
-function versionCell(identity, beforeInfo, afterInfo, kind) {
-  const beforeVersion = beforeInfo.get(identity)?.version ?? "";
-  const afterVersion = afterInfo.get(identity)?.version ?? "";
-  if (kind === "updated" && beforeVersion && afterVersion && beforeVersion !== afterVersion) {
-    return `${escapeHtml(beforeVersion)}<span class="version-arrow">\u2192</span>${escapeHtml(afterVersion)}`;
-  }
-  return escapeHtml(afterVersion || beforeVersion);
-}
-function latestCell(identity, latest) {
-  const version = latest.get(identity);
-  return version ? `<code>${escapeHtml(version)}</code>` : "\u2014";
-}
-function urlCell(identity, currentUrl) {
-  const url = currentUrl && shareableRepositoryUrl(currentUrl);
-  if (!url || !/^https?:\/\//.test(url)) return escapeHtml(identity);
-  return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(identity)}</a>`;
-}
-function renderGraph(graph, packages) {
-  function node(identity) {
-    const direct = graph.direct.has(identity);
-    const version = packages.get(identity)?.version;
-    const label = version ? `${identity} ${version}` : identity;
-    const shortLabel = label.length > 160 ? `${label.slice(0, 157)}\u2026` : label;
-    return `<span class="node${direct ? " direct" : ""}">${escapeHtml(shortLabel)}</span>`;
-  }
-  const rows = [...packages.keys()].sort().map((identity) => {
-    const children = (graph.edges.get(identity) ?? []).filter((child2) => packages.has(child2));
-    return `<li>${node(identity)}${children.length ? ` <span aria-label="depends on">\u2192</span> ${children.map(node).join(" ")}` : ""}</li>`;
-  });
-  return `<h2>Dependency graph</h2>
-<p class="graph-legend">Inferred from selected project files and compatible checkout manifests. Blue nodes have a matching direct reference. Missing links and highlights indicate unknown relationships. Full package names and versions are listed above.</p>
-<ul class="graph">
-${rows.join("\n")}
-</ul>`;
-}
-function generateHtmlReport(beforeInfo, afterInfo, compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), graph) {
-  const allIdentities = [.../* @__PURE__ */ new Set([...beforeInfo.keys(), ...afterInfo.keys()])].sort();
-  const changes = classifyChanges(compare);
-  const rows = allIdentities.map((identity) => {
-    const kind = changes.get(identity);
-    return [
-      `<tr${rowClass(kind)}>`,
-      `  <td>${urlCell(identity, afterInfo.get(identity)?.url)}</td>`,
-      `  <td><code>${versionCell(identity, beforeInfo, afterInfo, kind)}</code></td>`,
-      `  <td>${latestCell(identity, latest)}</td>`,
-      `  <td>${typeBadge(identity, devPackages)}</td>`,
-      `  <td>${changeBadge(kind)}</td>`,
-      `</tr>`
-    ].join("\n");
-  }).join("\n");
-  const total = allIdentities.length;
-  const added = compare.added.length;
-  const removed = compare.removed.length;
-  const updated = compare.updated.length;
-  const generated = (/* @__PURE__ */ new Date()).toUTCString();
-  const graphSection = graph ? renderGraph(graph, afterInfo) : "";
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
-<title>Swift Package Dependencies</title>
-<style>${HTML_STYLES}</style>
-</head>
-<body>
-<h1>Swift Package Dependencies</h1>
-<div class="meta">
-  <span>\u{1F4E6} Total: ${total}</span>
-  <span>\u2728 Added: ${added}</span>
-  <span>\u{1F5D1} Removed: ${removed}</span>
-  <span>\u2B06 Updated: ${updated}</span>
-  <span>\u{1F552} ${escapeHtml(generated)}</span>
-</div>
-<table>
-<thead>
-  <tr>
-    <th>Package</th>
-    <th>Version</th>
-    <th>Latest available</th>
-    <th>Type</th>
-    <th>Change</th>
-  </tr>
-</thead>
-<tbody>
-${rows}
-</tbody>
-</table>
-${graphSection}
-</body>
-</html>`;
-}
-function escapeHtml(str) {
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function parseRepositoryUrl(location) {
-  if (/[\p{Cc}]/u.test(location)) return void 0;
-  const scp = /^([\w.-]+)@([\w.-]+|\[[0-9a-f:]+\]):([^?#]+)$/i.exec(location);
-  const url = scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3].replace(/^\//, "")}` : location;
-  if (!/^(?:https?|ssh|git):\/\//i.test(url)) return void 0;
-  try {
-    const parsed = new URL(url);
-    return parsed.hostname ? parsed : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function shareableRepositoryUrl(location) {
-  const parsed = parseRepositoryUrl(location);
-  if (!parsed) return void 0;
-  parsed.username = "";
-  parsed.password = "";
-  parsed.search = "";
-  parsed.hash = "";
-  return parsed.href;
-}
-function normalizeRepositoryPath(pathname) {
-  return pathname.replace(/\/+$/, "").replace(/\.git$/, "");
-}
-function repositoryGraphKey(location) {
-  const parsed = parseRepositoryUrl(location);
-  if (!parsed) return void 0;
-  const authority = `${parsed.username ? `${parsed.username}@` : ""}${parsed.host.toLowerCase()}`;
-  return `${parsed.protocol}//${authority}${normalizeRepositoryPath(parsed.pathname)}${parsed.search}${parsed.hash}`;
-}
-function encodePurlPart(part) {
-  return encodeURIComponent(part).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%3A/g, ":");
-}
-function buildPurl(version, url) {
-  const source = parseRepositoryUrl(url);
-  if (!source || source.port || source.search || source.hash) return void 0;
-  try {
-    const repositoryPath = source.pathname.replace(/\/+$/, "").slice(1);
-    const segments = repositoryPath.split("/").map(decodeURIComponent);
-    if (segments.length < 2 || segments.some((segment) => !segment || segment.includes("/"))) return void 0;
-    const name = segments.pop().replace(/\.git$/, "");
-    if (!name) return void 0;
-    const coordinate = [source.hostname.toLowerCase(), ...segments, name].map(encodePurlPart).join("/");
-    return `pkg:swift/${coordinate}${version ? `@${encodePurlPart(version)}` : ""}`;
-  } catch {
-    return void 0;
-  }
-}
-function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
-  const components = [...afterInfo.entries()].map(([identity, info2]) => {
-    const version = info2.state ? info2.state.version : info2.version;
-    const { branch, revision } = info2.state ?? {};
-    const url = shareableRepositoryUrl(info2.url);
-    return {
-      type: "library",
-      name: identity,
-      version: version || void 0,
-      scope: devPackages.has(identity) ? "excluded" : "required",
-      purl: info2.kind === "registry" ? void 0 : buildPurl(version, info2.url),
-      ...url ? { externalReferences: [{ type: "vcs", url }] } : {},
-      ...revision ? { pedigree: { commits: [{ uid: revision }] } } : {},
-      ...branch ? { properties: [{ name: "xcode-packages-update:swiftpm:branch", value: branch }] } : {}
-    };
-  });
-  const sbom = {
-    bomFormat: "CycloneDX",
-    specVersion: "1.6",
-    serialNumber: `urn:uuid:${(0, import_crypto.randomUUID)()}`,
-    version: 1,
-    metadata: {
-      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-      tools: [{ name: "xcode-packages-update", version: "4.0.10" }]
-    },
-    components
-  };
-  return JSON.stringify(sbom, null, 2);
-}
-
-// src/report-graph.ts
 var MAX_PROJECT_BYTES = 2 * 1024 * 1024;
 var MAX_MANIFEST_BYTES = 256 * 1024;
 var MAX_METADATA_BYTES = 8 * 1024 * 1024;
@@ -21251,6 +21094,7 @@ function buildDependencyGraph(packages, scan, checkoutsDir) {
       continue;
     }
     seen.add(identity);
+    if (edgeCount === MAX_EDGES) continue;
     try {
       const directory = safePath(root, import_node_path.default.join(checkoutsDir, subpath), "directory");
       if (!usesOnlyBaseManifest(directory)) continue;
@@ -21270,6 +21114,216 @@ function buildDependencyGraph(packages, scan, checkoutsDir) {
     }
   }
   return { direct, edges };
+}
+
+// src/report-html.ts
+var HTML_STYLES = `body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 2rem; color: #1d1d1f; }
+  h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+  .meta { font-size: 0.875rem; color: #6e6e73; margin-bottom: 1.5rem; }
+  .meta span { margin-right: 1.5rem; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+  th { background: #f5f5f7; text-align: left; padding: 10px 12px; border-bottom: 2px solid #d1d1d6; }
+  td { padding: 9px 12px; border-bottom: 1px solid #e5e5ea; vertical-align: middle; }
+  tr:hover td { background: #f9f9f9; }
+  tr.added td { background: #e6f9ec; }
+  tr.removed td { background: #fde8e8; text-decoration: line-through; color: #6e6e73; }
+  tr.updated td { background: #fff8e6; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.78rem; font-weight: 500; }
+  .badge-app { background: #e3f2fd; color: #1565c0; }
+  .badge-dev { background: #f3e5f5; color: #7b1fa2; }
+  .badge-added { background: #e6f9ec; color: #2e7d32; }
+  .badge-removed { background: #fde8e8; color: #c62828; }
+  .badge-updated { background: #fff8e6; color: #e65100; }
+  a { color: #0071e3; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .version-arrow { color: #6e6e73; margin: 0 4px; }
+  h2 { font-size: 1.2rem; margin-top: 2.5rem; margin-bottom: 0.25rem; }
+  .graph-legend { font-size: 0.8rem; color: #6e6e73; margin-bottom: 0.75rem; }
+  .graph { padding: 0; list-style: none; }
+  .graph li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
+  .graph .node { background: #f5f5f7; border-radius: 0.3rem; padding: 0.2rem 0.5rem; overflow-wrap: anywhere; }
+  .graph .direct { background: #e3f2fd; color: #1565c0; }`;
+function classifyChanges(compare) {
+  const kinds = /* @__PURE__ */ new Map();
+  for (const identity of compare.added) kinds.set(identity, "added");
+  for (const identity of compare.removed) kinds.set(identity, "removed");
+  for (const identity of compare.updated) kinds.set(identity, "updated");
+  return kinds;
+}
+function typeBadge(identity, devPackages) {
+  return devPackages.has(identity) ? '<span class="badge badge-dev">\u{1F6E0} Development</span>' : '<span class="badge badge-app">\u{1F4E6} App</span>';
+}
+function changeBadge(kind) {
+  switch (kind) {
+    case "added":
+      return '<span class="badge badge-added">\u2728 added</span>';
+    case "removed":
+      return '<span class="badge badge-removed">\u{1F5D1} removed</span>';
+    case "updated":
+      return '<span class="badge badge-updated">\u2B06 updated</span>';
+    default:
+      return "";
+  }
+}
+function rowClass(kind) {
+  return kind ? ` class="${kind}"` : "";
+}
+function versionCell(identity, beforeInfo, afterInfo, kind) {
+  const beforeVersion = beforeInfo.get(identity)?.version ?? "";
+  const afterVersion = afterInfo.get(identity)?.version ?? "";
+  if (kind === "updated" && beforeVersion && afterVersion && beforeVersion !== afterVersion) {
+    return `${escapeHtml(beforeVersion)}<span class="version-arrow">\u2192</span>${escapeHtml(afterVersion)}`;
+  }
+  return escapeHtml(afterVersion || beforeVersion);
+}
+function latestCell(identity, latest) {
+  const version2 = latest.get(identity);
+  return version2 ? `<code>${escapeHtml(version2)}</code>` : "\u2014";
+}
+function urlCell(identity, currentUrl) {
+  const url = currentUrl && redactRepositoryUrl(parseRepositoryUrl(currentUrl));
+  if (!url || !/^https?:\/\//.test(url)) return escapeHtml(identity);
+  return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(identity)}</a>`;
+}
+function renderGraph(graph, packages) {
+  function node(identity) {
+    const direct = graph.direct.has(identity);
+    const version2 = packages.get(identity)?.version;
+    const label = version2 ? `${identity} ${version2}` : identity;
+    const shortLabel = label.length > 160 ? `${label.slice(0, 157)}\u2026` : label;
+    return `<span class="node${direct ? " direct" : ""}">${escapeHtml(shortLabel)}</span>`;
+  }
+  const rows = [...packages.keys()].sort().map((identity) => {
+    const children = (graph.edges.get(identity) ?? []).filter((child2) => packages.has(child2));
+    return `<li>${node(identity)}${children.length ? ` <span aria-label="depends on">\u2192</span> ${children.map(node).join(" ")}` : ""}</li>`;
+  });
+  return `<h2>Dependency graph</h2>
+<p class="graph-legend">Inferred from selected project files and compatible checkout manifests. Blue nodes have a matching direct reference. Missing links and highlights indicate unknown relationships. Full package names and versions are listed above.</p>
+<ul class="graph">
+${rows.join("\n")}
+</ul>`;
+}
+function generateHtmlReport(beforeInfo, afterInfo, compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), graph) {
+  const allIdentities = [.../* @__PURE__ */ new Set([...beforeInfo.keys(), ...afterInfo.keys()])].sort();
+  const changes = classifyChanges(compare);
+  const rows = allIdentities.map((identity) => {
+    const kind = changes.get(identity);
+    return [
+      `<tr${rowClass(kind)}>`,
+      `  <td>${urlCell(identity, afterInfo.get(identity)?.url)}</td>`,
+      `  <td><code>${versionCell(identity, beforeInfo, afterInfo, kind)}</code></td>`,
+      `  <td>${latestCell(identity, latest)}</td>`,
+      `  <td>${typeBadge(identity, devPackages)}</td>`,
+      `  <td>${changeBadge(kind)}</td>`,
+      `</tr>`
+    ].join("\n");
+  }).join("\n");
+  const total = allIdentities.length;
+  const added = compare.added.length;
+  const removed = compare.removed.length;
+  const updated = compare.updated.length;
+  const generated = (/* @__PURE__ */ new Date()).toUTCString();
+  const graphSection = graph ? renderGraph(graph, afterInfo) : "";
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Swift Package Dependencies</title>
+<style>${HTML_STYLES}</style>
+</head>
+<body>
+<h1>Swift Package Dependencies</h1>
+<div class="meta">
+  <span>\u{1F4E6} Total: ${total}</span>
+  <span>\u2728 Added: ${added}</span>
+  <span>\u{1F5D1} Removed: ${removed}</span>
+  <span>\u2B06 Updated: ${updated}</span>
+  <span>\u{1F552} ${escapeHtml(generated)}</span>
+</div>
+<table>
+<thead>
+  <tr>
+    <th>Package</th>
+    <th>Version</th>
+    <th>Latest available</th>
+    <th>Type</th>
+    <th>Change</th>
+  </tr>
+</thead>
+<tbody>
+${rows}
+</tbody>
+</table>
+${graphSection}
+</body>
+</html>`;
+}
+function escapeHtml(str) {
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// src/report-sbom.ts
+var import_crypto = require("crypto");
+
+// package.json
+var version = "4.0.10";
+
+// src/report-sbom.ts
+function encodePurlPart(part) {
+  return encodeURIComponent(part).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%3A/g, ":");
+}
+function swiftCoordinates(source, version2) {
+  if (!source || source.port || source.search || source.hash) return void 0;
+  try {
+    const repositoryPath = source.pathname.replace(/\/+$/, "").slice(1);
+    const segments = repositoryPath.split("/").map(decodeURIComponent);
+    if (segments.length < 2 || segments.some((segment) => !segment || segment.includes("/"))) return void 0;
+    const name = segments.pop().replace(/\.git$/, "");
+    if (!name) return void 0;
+    const namespace = [source.hostname.toLowerCase(), ...segments];
+    const coordinate = [...namespace, name].map(encodePurlPart).join("/");
+    return {
+      group: namespace.join("/"),
+      name,
+      purl: `pkg:swift/${coordinate}${version2 ? `@${encodePurlPart(version2)}` : ""}`
+    };
+  } catch {
+    return void 0;
+  }
+}
+function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
+  const components = [...afterInfo.entries()].map(([identity, info2]) => {
+    const version2 = info2.state ? info2.state.version : info2.version;
+    const { branch, revision } = info2.state ?? {};
+    const source = parseRepositoryUrl(info2.url);
+    const coordinates = info2.kind === "registry" ? void 0 : swiftCoordinates(source, version2);
+    const url = redactRepositoryUrl(source);
+    return {
+      type: "library",
+      name: coordinates?.name ?? identity,
+      group: coordinates?.group,
+      version: version2 || void 0,
+      scope: devPackages.has(identity) ? "excluded" : "required",
+      purl: coordinates?.purl,
+      ...url ? { externalReferences: [{ type: "vcs", url }] } : {},
+      ...revision ? { pedigree: { commits: [{ uid: revision }] } } : {},
+      ...branch ? { properties: [{ name: "xcode-packages-update:swiftpm:branch", value: branch }] } : {}
+    };
+  });
+  const sbom = {
+    bomFormat: "CycloneDX",
+    specVersion: "1.6",
+    serialNumber: `urn:uuid:${(0, import_crypto.randomUUID)()}`,
+    version: 1,
+    metadata: {
+      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+      tools: [{ name: "xcode-packages-update", version }]
+    },
+    components
+  };
+  return JSON.stringify(sbom, null, 2);
 }
 
 // src/temp-dir.ts
@@ -21364,8 +21418,8 @@ function summarizeChanges(before, after, diff) {
     for (const identity of diff[kind]) {
       const previous = before.get(identity)?.version;
       const current = after.get(identity)?.version;
-      const version = previous !== void 0 && current !== void 0 ? `${markdownField(previous)} \u2192 ${markdownField(current)}${previous === current ? " (repository or revision changed)" : ""}` : markdownField(previous ?? current ?? "");
-      const line = `- ${kind}: ${kind === "added" ? "  " : ""}${markdownField(identity)}: ${version}`;
+      const version2 = previous !== void 0 && current !== void 0 ? `${markdownField(previous)} \u2192 ${markdownField(current)}${previous === current ? " (repository or revision changed)" : ""}` : markdownField(previous ?? current ?? "");
+      const line = `- ${kind}: ${kind === "added" ? "  " : ""}${markdownField(identity)}: ${version2}`;
       bytes += Buffer.byteLength(line) + 1;
       if (bytes > 64 * 1024) return [...lines, `- \u2026 ${total - lines.length} more package changes`];
       lines.push(line);
@@ -21409,25 +21463,11 @@ async function run() {
   if (scheme && !workspaceInput)
     warning("scheme input is ignored when project_file is used without workspace_file.");
   const root = import_fs4.default.realpathSync(process.cwd());
-  const container = safePath(root, import_path5.default.resolve(root, projectInput || workspaceInput), "directory");
-  const { projects, complete } = workspaceInput ? workspaceProjects(root, container) : { projects: [container], complete: true };
-  if (workspaceInput && !hasSharedScheme(root, [container, ...projects], scheme)) {
-    throw new Error(
-      "Scheme was not found in the workspace or its referenced projects. Mark the scheme as shared in Xcode."
-    );
-  }
-  const packageResolved = safePath(
-    root,
-    import_path5.default.join(
-      container,
-      ...workspaceInput ? [] : ["project.xcworkspace"],
-      "xcshareddata",
-      "swiftpm",
-      "Package.resolved"
-    ),
-    "file",
-    true
-  );
+  const {
+    args,
+    lockfile: packageResolved,
+    getProjects
+  } = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : void 0);
   const runnerTemp = process.env.RUNNER_TEMP;
   const html = reportOutput(getInput("html_report_path"), root, runnerTemp);
   const sbom = reportOutput(getInput("sbom_path"), root, runnerTemp);
@@ -21450,7 +21490,7 @@ async function run() {
     await exec(
       "xcodebuild",
       [
-        ...workspaceInput ? ["-workspace", container, "-scheme", scheme] : ["-project", container],
+        ...args,
         "-resolvePackageDependencies",
         "-disablePackageRepositoryCache",
         "-clonedSourcePackagesDirPath",
@@ -21466,6 +21506,7 @@ async function run() {
   const diff = comparePackages(before, after);
   if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
   if (html) {
+    const { projects, complete } = getProjects();
     const scan = scanSelectedProjects(root, projects);
     const htmlDevPackages = devPackages.size || !complete ? devPackages : detectDevPackages(after, scan);
     const latest = await getLatestVersions(after);
