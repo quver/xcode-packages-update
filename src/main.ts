@@ -98,12 +98,12 @@ function summarizeChanges(
     let bytes = 0;
     for (const kind of ['removed', 'added', 'updated'] as const) {
         for (const identity of diff[kind]) {
-            const previous = before.get(identity)?.version;
-            const current = after.get(identity)?.version;
-            const version =
-                previous !== undefined && current !== undefined
-                    ? `${markdownField(previous)} → ${markdownField(current)}${previous === current ? ' (repository or revision changed)' : ''}`
-                    : markdownField(previous ?? current ?? '');
+            const current = (kind === 'removed' ? before : after).get(identity)!.version;
+            let version = markdownField(current);
+            if (kind === 'updated') {
+                const previous = before.get(identity)!.version;
+                version = `${markdownField(previous)} → ${version}${previous === current ? ' (repository or revision changed)' : ''}`;
+            }
             const line = `- ${kind}: ${kind === 'added' ? '  ' : ''}${markdownField(identity)}: ${version}`;
             bytes += Buffer.byteLength(line) + 1;
             if (bytes > 64 * 1024) return [...lines, `- … ${total - lines.length} more package changes`];

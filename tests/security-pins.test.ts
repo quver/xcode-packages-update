@@ -103,7 +103,7 @@ describe('lockfile reporting checks', () => {
                 object: {
                     pins: [
                         {
-                            package: 'Project',
+                            package: 'DisplayName',
                             repositoryURL: `${location}?example=value#section`,
                             state: { version: '1.0.0', revision }
                         }
@@ -114,6 +114,35 @@ describe('lockfile reporting checks', () => {
         const pins = getPackagesWithInfo(file);
         expect([...pins.keys()]).toEqual(['project']);
         expect(generateSbom(pins)).not.toContain('example=value');
+    });
+
+    test.each([
+        { repositoryURL: '/local/LocalKit.git', identity: 'localkit', kind: 'localSourceControl' },
+        { repositoryURL: 'https://example.org/', identity: 'displayname', kind: 'remoteSourceControl' },
+        { repositoryURL: undefined, identity: 'displayname', kind: 'remoteSourceControl' }
+    ])('resolves a legacy $kind pin to $identity from $repositoryURL', ({ repositoryURL, identity, kind }) => {
+        fs.writeFileSync(file, JSON.stringify({ object: { pins: [{ package: 'DisplayName', repositoryURL }] } }));
+
+        expect(getPackagesWithInfo(file)).toEqual(
+            new Map([[identity, expect.objectContaining({ kind, url: repositoryURL ?? '', version: '' })]])
+        );
+    });
+
+    test('recognizes SwiftPM schema version 2 and reports a change of package kind or branch', () => {
+        const pin = { identity: 'PROJECT', location, state: { version: null, branch: 'main', revision } };
+        const read = (pin: object) => {
+            fs.writeFileSync(file, JSON.stringify({ version: 2, pins: [pin] }));
+            return getPackagesWithInfo(file);
+        };
+        const before = read({ ...pin, kind: 'remoteSourceControl' });
+        expect(before.get('project')?.version).toBe('main+0123456');
+        expect(comparePackages(before, read({ ...pin, kind: 'localSourceControl' })).updated).toEqual(['project']);
+        expect(
+            comparePackages(
+                before,
+                read({ ...pin, kind: 'remoteSourceControl', state: { ...pin.state, branch: 'next' } })
+            ).updated
+        ).toEqual(['project']);
     });
 
     test('rejects excessive pin counts and field lengths', () => {
@@ -138,6 +167,12 @@ describe('lockfile reporting checks', () => {
     });
 
     test.each([
+        null,
+        [],
+        { pins: [null] },
+        { pins: [{ identity: 'project', state: [] }] },
+        { pins: [{ identity: 'project', location: 42 }] },
+        { pins: [{ state: null }] },
         { version: 1, pins: [] },
         { version: 2, object: { pins: [] } },
         { version: 3, pins: [], object: { pins: [] } },
@@ -146,6 +181,36 @@ describe('lockfile reporting checks', () => {
     ])('rejects invalid lockfile structure %#', (fixture) => {
         fs.writeFileSync(file, JSON.stringify(fixture));
         expect(() => getPackagesWithInfo(file)).toThrow('Package.resolved has an unsupported or invalid format.');
+    });
+
+    test.each([
+        'https://example.org/team/project%ZZ.git',
+        'https://example.org/team%2Fowner/project.git',
+        'https://example.org/team/.git'
+    ])('keeps the VCS reference for an unrepresentable Swift coordinate (%s)', (url) => {
+        const { components } = JSON.parse(generateSbom(parsePins({ revision }, url)));
+        expect(components[0]).toMatchObject({ name: 'project', externalReferences: [{ type: 'vcs', url }] });
+        expect(components[0]).not.toHaveProperty('purl');
+    });
+
+    test('encodes reserved characters in Swift package coordinates and versions', () => {
+        const url = 'https://example.org/owner/repo%21%27%28%29%2A.git';
+        const { components } = JSON.parse(generateSbom(parsePins({ version: '1.0.0+build:1', revision }, url)));
+        expect(components[0]).toMatchObject({
+            name: "repo!'()*",
+            purl: 'pkg:swift/example.org/owner/repo%21%27%28%29%2A@1.0.0%2Bbuild:1'
+        });
+    });
+
+    test('preserves the registry identity and version in the SBOM', () => {
+        const lockfile = {
+            version: 3,
+            pins: [{ identity: 'team.project', kind: 'registry', location, state: { version: '1.0.0' } }]
+        };
+        fs.writeFileSync(file, JSON.stringify(lockfile));
+        const { components } = JSON.parse(generateSbom(getPackagesWithInfo(file)));
+        expect(components[0]).toMatchObject({ name: 'team.project', version: '1.0.0' });
+        expect(components[0]).not.toHaveProperty('purl');
     });
 
     test('reports only a generic diagnostic for invalid JSON and oversized input', () => {

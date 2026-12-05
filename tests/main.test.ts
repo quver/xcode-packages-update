@@ -6,11 +6,12 @@ import { run } from '../src/main.js';
 import { run as post } from '../src/post.js';
 import type { ExecOptions } from '@actions/exec';
 
-const { mockExec, mockLatest, mockInfo, mockWarning, inputs, outputs, state } = vi.hoisted(() => ({
+const { mockExec, mockLatest, mockInfo, mockWarning, setFailed, inputs, outputs, state } = vi.hoisted(() => ({
     mockExec: vi.fn(),
     mockLatest: vi.fn(),
     mockInfo: vi.fn(),
     mockWarning: vi.fn(),
+    setFailed: vi.fn(),
     inputs: new Map<string, string>(),
     outputs: new Map<string, string>(),
     state: new Map<string, string>()
@@ -22,7 +23,8 @@ vi.mock('@actions/core', () => ({
     saveState: (name: string, value: string) => state.set(name, value),
     setOutput: (name: string, value: string) => outputs.set(name, value),
     info: mockInfo,
-    warning: mockWarning
+    warning: mockWarning,
+    setFailed
 }));
 vi.mock('@actions/exec', () => ({ exec: mockExec }));
 vi.mock('../src/report-git.js', () => ({ getLatestVersions: mockLatest }));
@@ -82,6 +84,14 @@ afterEach(() => {
 });
 
 describe('dependency resolution', () => {
+    test('passes action failures to the GitHub runner', async () => {
+        inputs.clear();
+        await import('../src/main.entry.js');
+        expect(setFailed).toHaveBeenCalledWith(
+            expect.objectContaining({ message: 'Either project_file or workspace_file must be provided.' })
+        );
+    });
+
     test('resolves a project with an isolated clone directory and no changes', async () => {
         const originalScratch = path.join(checkout, '.spm-tmp', 'keep');
         write(originalScratch, 'existing file');
@@ -115,6 +125,25 @@ describe('dependency resolution', () => {
         expect(state.has('snapshot_directory')).toBe(false);
     });
 
+    test('uses the system temp root for snapshots and a custom base for checkout directories', async () => {
+        vi.stubEnv('RUNNER_TEMP', undefined);
+        vi.spyOn(os, 'tmpdir').mockReturnValue(runner);
+        inputs.set('temporary_packages_dir_path', '.cache/spm');
+        inputs.set('sbom_path', 'sbom.json');
+        mockExec.mockImplementationOnce(async (_command: string, args: string[]) => {
+            expect(args.at(-1)).toEqual(expect.stringContaining(path.join(checkout, '.cache', 'spm-')));
+            const [snapshot] = fs.readdirSync(runner);
+            expect(fs.readFileSync(path.join(runner, snapshot, 'Package.resolved'), 'utf8')).toBe(resolved('1.0.0'));
+            write(lockfile, resolved('', ''));
+        });
+
+        await run();
+        expect(outputs.get('summary')).toBe('- updated: ` example `: ` 1.0.0 ` → —');
+        expect(outputs.get('sbom_path')).toBe('sbom.json');
+        expect(fs.readdirSync(path.join(checkout, '.cache'))).toEqual([]);
+        expect(fs.readdirSync(runner)).toEqual([]);
+    });
+
     test('reports a new revision at the same displayed version', async () => {
         mockExec.mockImplementation(async () => write(lockfile, resolved('1.0.0', 'b'.repeat(40))));
         await run();
@@ -137,15 +166,17 @@ describe('dependency resolution', () => {
         mockExec.mockImplementation(async () => {
             const pins = Array.from({ length: 24 }, (_, i) => ({
                 identity: `package-${i}`,
-                state: { branch: 'a'.repeat(4096), revision: 'b'.repeat(40) }
+                state: { branch: '界'.repeat(4096), revision: 'b'.repeat(40) }
             }));
             write(lockfile, JSON.stringify({ version: 3, pins }));
         });
         await run();
         expect(outputs.get('dependenciesChanged')).toBe('true');
-        const summary = outputs.get('summary') ?? '';
-        expect(Buffer.byteLength(summary)).toBeLessThan(66_000);
-        expect(summary).toContain('more package changes');
+        const lines = outputs.get('summary')!.split('\n');
+        const notice = lines.pop();
+        expect(Buffer.byteLength(lines.join('\n'))).toBeLessThanOrEqual(64 * 1024);
+        expect(lines).toHaveLength(6);
+        expect(notice).toBe('- … 19 more package changes');
     });
 
     test('retains the original when historical metadata is invalid', async () => {
@@ -192,11 +223,17 @@ describe('dependency resolution', () => {
         mockExec.mockImplementation(async (_command: string, _args: string[], options: ExecOptions) => {
             options.listeners?.stdout?.(Buffer.from('Resolve\r'));
             options.listeners?.stdout?.(Buffer.from('Packages\n'));
+            const status = Buffer.from('✅\r\n');
+            options.listeners?.stdout?.(status.subarray(0, 1));
+            options.listeners?.stdout?.(status.subarray(1));
+            options.listeners?.stderr?.(Buffer.from('d'.repeat(4096)));
             options.listeners?.stderr?.(Buffer.from('Diagnostic'));
             write(lockfile, resolved('1.0.0'));
         });
         await run();
         expect(mockInfo).toHaveBeenCalledWith('[xcodebuild] Resolve\\u{d}Packages');
+        expect(mockInfo).toHaveBeenCalledWith('[xcodebuild] ✅');
+        expect(mockInfo).toHaveBeenCalledWith(`[xcodebuild] ${'d'.repeat(4096)}`);
         expect(mockInfo).toHaveBeenCalledWith('[xcodebuild] Diagnostic');
     });
 });
@@ -271,17 +308,13 @@ describe('input validation', () => {
         const workspace = path.join(checkout, 'App.xcworkspace');
         lockfile = path.join(workspace, 'xcshareddata', 'swiftpm', 'Package.resolved');
         write(lockfile, resolved('1.0.0'));
-        const references = Array.from({ length: 256 }, (_, index) => {
-            const project = `Project${index}.xcodeproj`;
-            fs.mkdirSync(path.join(checkout, project));
-            return `<FileRef location="group:${project}"/>`;
-        });
         write(
             path.join(workspace, 'contents.xcworkspacedata'),
-            `<Workspace version="1.0">${references.join('')}
+            `<Workspace version="1.0">${'<FileRef location="group:Support.xcodeproj"/>'.repeat(256)}
             <Group name="Modules" location="group:Modules"><Group name="Root" location="container:">
             <FileRef location="group:App.xcodeproj"/></Group></Group></Workspace>`
         );
+        fs.mkdirSync(path.join(checkout, 'Support.xcodeproj'));
         write(path.join(checkout, 'App.xcodeproj', 'xcshareddata', 'xcschemes', 'App.xcscheme'), '');
         inputs.delete('project_file');
         inputs.set('workspace_file', workspace);
@@ -314,29 +347,147 @@ describe('input validation', () => {
 });
 
 describe('report publication', () => {
-    test('writes both reports and publishes the original configured paths', async () => {
-        const sbom = path.join(runner, 'artifacts', 'sbom.json');
+    test.each([
+        {
+            mode: 'automatic classification',
+            manual: '',
+            testBadge: 'Development',
+            appBadge: 'App',
+            appScope: 'required'
+        },
+        {
+            mode: 'explicit override',
+            manual: ' Missing,\n  ExAmPlE ,\n',
+            testBadge: 'App',
+            appBadge: 'Development',
+            appScope: 'excluded'
+        }
+    ])('publishes both reports with $mode', async (classification) => {
+        const appLocation = 'https://example.test/owner/example.git';
+        const testLocation = 'https://example.test/owner/test-helpers.git';
+        write(
+            path.join(project, 'project.pbxproj'),
+            `{
+    rootObject = PROJECT;
+    objects = {
+        PROJECT = { isa = PBXProject; packageReferences = (APP, HELPERS); targets = (APP_TARGET, TEST_TARGET); };
+        APP = { isa = XCRemoteSwiftPackageReference; repositoryURL = "${appLocation}"; };
+        HELPERS = { isa = XCRemoteSwiftPackageReference; repositoryURL = "${testLocation}"; };
+        APP_TARGET = { isa = PBXNativeTarget; productType = "com.apple.product-type.application"; packageProductDependencies = (APP_PRODUCT); };
+        TEST_TARGET = { isa = PBXNativeTarget; productType = "com.apple.product-type.bundle.unit-test"; packageProductDependencies = (TEST_PRODUCT); };
+        APP_PRODUCT = { isa = XCSwiftPackageProductDependency; package = APP; };
+        TEST_PRODUCT = { isa = XCSwiftPackageProductDependency; package = HELPERS; };
+    };
+}`
+        );
+        mockExec.mockImplementationOnce(async (_command: string, args: string[]) => {
+            const lock = JSON.parse(resolved('1.0.0'));
+            lock.pins.push({ identity: 'test-helpers', location: testLocation, state: { version: '2.0.0' } });
+            write(lockfile, JSON.stringify(lock));
+            const scratch = args.at(-1)!;
+            write(
+                path.join(scratch, 'workspace-state.json'),
+                JSON.stringify({
+                    object: {
+                        dependencies: [
+                            {
+                                packageRef: { identity: 'example', location: appLocation },
+                                state: {
+                                    name: 'sourceControlCheckout',
+                                    checkoutState: { revision: lock.pins[0].state.revision }
+                                },
+                                subpath: 'example'
+                            }
+                        ]
+                    }
+                })
+            );
+            write(
+                path.join(scratch, 'checkouts', 'example', 'Package.swift'),
+                `import PackageDescription
+let package = Package(name: "Example", dependencies: [.package(url: "${testLocation}", from: "2.0.0")])`
+            );
+        });
+        mockLatest.mockResolvedValueOnce(new Map([['example', '1.2.0']]));
+        const sbomPath = path.join(runner, 'artifacts', 'sbom.json');
         inputs.set('html_report_path', 'artifacts/deps.html');
-        inputs.set('sbom_path', sbom);
-        inputs.set('development_packages', 'ExAmPlE');
+        inputs.set('sbom_path', sbomPath);
+        inputs.set('development_packages', classification.manual);
+
         await run();
 
+        const html = fs.readFileSync(path.join(checkout, 'artifacts', 'deps.html'), 'utf8');
+        const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g) ?? [];
+        const appRow = rows.find((row) => row.includes('>example</a>'));
+        expect(appRow).toContain(classification.appBadge);
+        expect(appRow).toContain('<td><code>1.2.0</code></td>');
+        expect(rows.find((row) => row.includes('>test-helpers</a>'))).toContain(classification.testBadge);
+        expect(html).toMatch(/example 1\.0\.0<\/span> .*aria-label="depends on".*test-helpers 2\.0\.0/);
+        const { components } = JSON.parse(fs.readFileSync(sbomPath, 'utf8'));
+        expect(components).toMatchObject([
+            { name: 'example', scope: classification.appScope },
+            { name: 'test-helpers', scope: 'required' }
+        ]);
         expect(outputs.get('html_report_path')).toBe('artifacts/deps.html');
-        expect(outputs.get('sbom_path')).toBe(sbom);
-        expect(fs.readFileSync(path.join(checkout, 'artifacts', 'deps.html'), 'utf8')).toContain('Development');
-        expect(JSON.parse(fs.readFileSync(sbom, 'utf8')).components[0].scope).toBe('excluded');
+        expect(outputs.get('sbom_path')).toBe(sbomPath);
     });
 
-    test('optional HTML work starts after the SBOM is safely published', async () => {
+    test('accepts a canonical report path when RUNNER_TEMP has an alias', async () => {
+        const alias = path.join(temporary, 'runner-alias');
+        fs.symlinkSync(runner, alias);
+        vi.stubEnv('RUNNER_TEMP', alias);
+        const sbom = path.join(runner, 'sbom.json');
+        inputs.set('sbom_path', sbom);
+
+        await run();
+
+        expect(outputs.get('sbom_path')).toBe(sbom);
+        expect(JSON.parse(fs.readFileSync(sbom, 'utf8')).components[0].name).toBe('example');
+        expect(mockLatest).not.toHaveBeenCalled();
+    });
+
+    test('still publishes the HTML report when Xcode leaves no checkout directory', async () => {
+        inputs.set('html_report_path', 'report.html');
+        mockExec.mockImplementationOnce(async (_command: string, args: string[]) => {
+            fs.rmdirSync(args.at(-1)!);
+            write(lockfile, resolved('1.0.0'));
+        });
+
+        await run();
+
+        const report = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+        expect(report).toContain('example</a>');
+        expect(report).not.toContain('Dependency graph');
+        expect(outputs.get('html_report_path')).toBe('report.html');
+    });
+
+    test('rejects a report destination outside the checkout and runner temp', async () => {
+        inputs.set('html_report_path', path.join(temporary, 'report.html'));
+        await expect(run()).rejects.toThrow('Report output must be inside the checkout or RUNNER_TEMP.');
+        expect(mockExec).not.toHaveBeenCalled();
+    });
+
+    test('rejects two reports at the same path even when letter case differs', async () => {
+        inputs.set('html_report_path', 'Reports/dependencies');
+        inputs.set('sbom_path', 'reports/Dependencies');
+        await expect(run()).rejects.toThrow('separate from Package.resolved and runner command files');
+        expect(mockExec).not.toHaveBeenCalled();
+    });
+
+    test('keeps the SBOM available if subsequent HTML work fails', async () => {
         const sbom = path.join(runner, 'sbom.json');
         inputs.set('sbom_path', sbom);
         inputs.set('html_report_path', 'artifacts/deps.html');
         mockLatest.mockImplementationOnce(async () => {
             expect(fs.existsSync(sbom)).toBe(true);
-            return new Map();
+            throw new Error('HTML lookup failed');
         });
-        await run();
+        await expect(run()).rejects.toThrow('HTML lookup failed');
         expect(JSON.parse(fs.readFileSync(sbom, 'utf8')).components[0].scope).toBe('required');
+        expect(outputs.get('sbom_path')).toBe(sbom);
+        expect(outputs.has('html_report_path')).toBe(false);
+        await post();
+        expect(fs.readdirSync(runner)).toEqual(['sbom.json']);
     });
 
     test('refuses to write through a linked report directory', async () => {
@@ -354,6 +505,8 @@ describe('report publication', () => {
         inputs.set('html_report_path', stateFile);
         await expect(run()).rejects.toThrow('separate from Package.resolved and runner command files');
         expect(fs.readFileSync(stateFile, 'utf8')).toBe('state');
+        fs.unlinkSync(stateFile);
+        await expect(run()).rejects.toThrow('separate from Package.resolved and runner command files');
         inputs.set('html_report_path', lockfile);
         await expect(run()).rejects.toThrow('separate from Package.resolved and runner command files');
         expect(mockExec).not.toHaveBeenCalled();

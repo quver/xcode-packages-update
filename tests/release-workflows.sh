@@ -59,6 +59,15 @@ expect_failure() {
     fi
 }
 
+expect_error() {
+    local message=$1 result
+    shift
+    if result=$("$@" 2>&1) || [[ "$result" != *"$message"* ]]; then
+        printf 'Expected failure containing "%s". Got:\n%s\n' "$message" "$result" >&2
+        exit 1
+    fi
+}
+
 merge_response() {
     local sha=$1 head=$2 version=$3 pr=$4
     jq -cn --arg sha "$sha" --arg head "$head" --arg version "$version" --argjson number "$pr" \
@@ -86,6 +95,13 @@ git switch -q --detach
 echo '{"version":"5.0.0"}' > package.json
 git commit -qam 'release: v5.0.0'
 authorized=$(git rev-parse HEAD)
+expect_error 'RELEASE_APP_SLUG must match' env ACTUAL_APP_SLUG=other-app bash "$scripts/open-release-pr.sh"
+git push -q origin "$base:refs/heads/release/v5.0.0"
+expect_error 'does not look like a prepared release' bash "$scripts/open-release-pr.sh"
+git push -q origin :refs/heads/release/v5.0.0
+printf '[{"number":1,"user":{"login":"maintainer","type":"User"}}]\n' > "$GH_FIXTURE/pr"
+expect_error 'does not belong to the Release App' bash "$scripts/open-release-pr.sh"
+rm "$GH_FIXTURE/pr"
 expect_failure env GH_FAILURE=create bash "$scripts/open-release-pr.sh"
 GIT_COMMITTER_DATE=2020-01-01T00:00:00Z git commit -q --amend --no-edit
 retry=$(git rev-parse HEAD)
@@ -106,7 +122,7 @@ git merge -q --no-edit main
 updated_head=$(git rev-parse HEAD)
 git push -q origin "$updated_head:refs/heads/release/v5.0.0"
 git switch -q --detach "$retry"
-expect_failure bash "$scripts/open-release-pr.sh"
+expect_error 'already includes newer main history' bash "$scripts/open-release-pr.sh"
 [[ "$(git ls-remote origin refs/heads/release/v5.0.0 | cut -f 1)" == "$updated_head" ]]
 
 git switch -q main
@@ -134,10 +150,22 @@ jq -e --arg sha "$merge" --arg next "$next_merge" '
 ' < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
 
 : > "$GITHUB_OUTPUT"
+GITHUB_EVENT_NAME=push PUSH_BEFORE=0000000000000000000000000000000000000000 bash "$scripts/find-releases.sh"
+jq -e --arg sha "$merge" --arg next "$next_merge" '
+    [.include[].sha] == [$sha, $next]
+' < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
+
+: > "$GITHUB_OUTPUT"
 GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$merge" bash "$scripts/find-releases.sh"
 jq -e --arg sha "$merge" '.include == [{$sha, version:"5.0.0", authorized:true}]' \
     < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
-expect_failure env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$GITHUB_SHA" bash "$scripts/find-releases.sh"
+expect_error 'full merge SHA' env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA=main bash "$scripts/find-releases.sh"
+expect_error 'requested commit is not on main' env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$retry" \
+    bash "$scripts/find-releases.sh"
+expect_error 'No authorized release PR' env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$GITHUB_SHA" \
+    bash "$scripts/find-releases.sh"
+expect_error 'Invalid push base SHA' env GITHUB_EVENT_NAME=push PUSH_BEFORE=main bash "$scripts/find-releases.sh"
+expect_error 'rewritten push to main' env GITHUB_EVENT_NAME=push PUSH_BEFORE="$retry" bash "$scripts/find-releases.sh"
 
 : > "$GITHUB_OUTPUT"
 GITHUB_EVENT_NAME=push PUSH_BEFORE="$next_merge" bash "$scripts/find-releases.sh"
@@ -146,6 +174,34 @@ GITHUB_EVENT_NAME=push PUSH_BEFORE="$next_merge" bash "$scripts/find-releases.sh
 merge_response "$merge" "$retry" 5.0.0 1
 GITHUB_EVENT_NAME=push PUSH_BEFORE="$base" bash "$scripts/find-releases.sh"
 jq -e '[.include[].authorized] == [false, true]' < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
-expect_failure env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$merge" bash "$scripts/find-releases.sh"
+expect_error 'does not match an authorized release head' env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$merge" \
+    bash "$scripts/find-releases.sh"
+
+merge_response "$merge" "$updated_head" 05.0.0 1
+expect_error 'Invalid release branch version' env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$merge" \
+    bash "$scripts/find-releases.sh"
+merge_response "$merge" "$updated_head" 5.0.0 0
+expect_error 'Invalid release PR metadata' env GITHUB_EVENT_NAME=workflow_dispatch RECOVERY_SHA="$merge" \
+    bash "$scripts/find-releases.sh"
+
+git switch -q --detach "$merge^1"
+git merge --squash --quiet "$updated_head"
+git commit -qm 'release: v5.0.0 (squash fixture)'
+squashed=$(git rev-parse HEAD)
+git push -q origin "$squashed:refs/heads/publish-fixture"
+merge_response "$squashed" "$updated_head" 5.0.0 3
+cp "$GH_FIXTURE/comments-1" "$GH_FIXTURE/comments-3"
+git clone -q --no-local --no-tags --single-branch --branch publish-fixture "$fixture/origin.git" "$fixture/publish"
+(
+    cd "$fixture/publish"
+    expect_failure git cat-file -e "$updated_head^{commit}" 2>/dev/null
+    export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_SHA="$squashed" RECOVERY_SHA="$squashed"
+    expect_error 'does not match an authorized release head' bash "$scripts/find-releases.sh"
+    git -C "$fixture/worktree" push -q origin "$updated_head:refs/pull/3/head"
+    : > "$GITHUB_OUTPUT"
+    bash "$scripts/find-releases.sh"
+    jq -e --arg sha "$squashed" '.include == [{$sha, version:"5.0.0", authorized:true}]' \
+        < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
+)
 
 echo 'Release workflow checks passed.'
