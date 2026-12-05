@@ -347,6 +347,20 @@ describe('input validation', () => {
 });
 
 describe('report publication', () => {
+    test('publishes a report when runner command paths are unset or empty', async () => {
+        vi.stubEnv('GITHUB_ENV', undefined);
+        vi.stubEnv('GITHUB_OUTPUT', '');
+        vi.stubEnv('GITHUB_PATH', undefined);
+        vi.stubEnv('GITHUB_STATE', undefined);
+        vi.stubEnv('GITHUB_STEP_SUMMARY', undefined);
+        inputs.set('sbom_path', 'report.json');
+
+        await run();
+
+        expect(outputs.get('sbom_path')).toBe('report.json');
+        expect(JSON.parse(fs.readFileSync(path.join(checkout, 'report.json'), 'utf8')).bomFormat).toBe('CycloneDX');
+    });
+
     test.each([
         {
             mode: 'automatic classification',
