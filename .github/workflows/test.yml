@@ -32,7 +32,7 @@ jobs:
       - name: Save coverage report
         id: coverage-report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         with:
           name: coverage
           path: coverage/lcov.info
@@ -48,6 +48,37 @@ jobs:
           if-no-files-found: error
 
   coverage:
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require coverage from the test job
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          COVERAGE_ARTIFACT: ${{ needs.test.outputs.coverage-artifact }}
+        run: test "$TEST_RESULT" = success && test -n "$COVERAGE_ARTIFACT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch coverage report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.test.outputs.coverage-artifact }}
+          path: coverage/
+
+      - name: Upload PR coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage/lcov.info
+          disable_search: true
+          fail_ci_if_error: true
+          # Codecov accepts tokenless uploads for colon-prefixed refs in public repositories.
+          override_branch: pr${{ github.event.number }}:${{ github.head_ref }}
+          override_pr: ${{ github.event.number }}
+
+  publish-coverage:
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       (needs.test.outputs.coverage-artifact != '' || needs.test.outputs.junit-artifact != '') }}
