@@ -32,7 +32,6 @@ jobs:
       - name: Save coverage report
         id: coverage-report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: coverage
           path: coverage/lcov.info
@@ -48,6 +47,37 @@ jobs:
           if-no-files-found: error
 
   coverage:
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require coverage from the test job
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          COVERAGE_ARTIFACT: ${{ needs.test.outputs.coverage-artifact }}
+        run: test "$TEST_RESULT" = success && test -n "$COVERAGE_ARTIFACT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch coverage report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.test.outputs.coverage-artifact }}
+          path: coverage/
+
+      - name: Upload PR coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage/lcov.info
+          disable_search: true
+          fail_ci_if_error: true
+          # Codecov accepts tokenless uploads for colon-prefixed refs in public repositories.
+          override_branch: pr${{ github.event.number }}:${{ github.head_ref }}
+          override_pr: ${{ github.event.number }}
+
+  publish-coverage:
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       (needs.test.outputs.coverage-artifact != '' || needs.test.outputs.junit-artifact != '') }}
@@ -128,15 +158,29 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   integration:
-    # Check names are "integration (project)" and "integration (workspace)" — both are
-    # required status checks on main, so keep these names in sync with branch protection.
-    name: integration (${{ matrix.name }})
+    # Keep the required "integration (project)" and "integration (workspace)" checks on macOS 15 with Xcode 16.4.
+    name: >-
+      integration (${{ matrix.name }}${{ (matrix.toolchain.macos != '15' || matrix.toolchain.xcode != '16.4') &&
+      format(', macOS {0}, Xcode {1}', matrix.toolchain.macos, matrix.toolchain.xcode) || '' }})
     if: always()
     needs: build
-    runs-on: macos-15
+    runs-on: ${{ matrix.toolchain.runner }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.toolchain.xcode }}.app/Contents/Developer
     strategy:
       fail-fast: false
       matrix:
+        name: [project, workspace]
+        toolchain:
+          - macos: '15'
+            runner: macos-15
+            xcode: '16.4'
+          - macos: '26'
+            runner: macos-26
+            xcode: '26.6'
+          - macos: '27'
+            runner: xcode-27
+            xcode: '27.2'
         include:
           - name: project
             project_file: tests/fixtures/TestApp/TestApp.xcodeproj
@@ -154,6 +198,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify the macOS and Xcode versions
+        env:
+          EXPECTED_MACOS: ${{ matrix.toolchain.macos }}
+          EXPECTED_XCODE: ${{ matrix.toolchain.xcode }}
+        run: |
+          macos_version=$(sw_vers -productVersion)
+          xcode_version=$(xcodebuild -version)
+          printf 'macOS %s\n%s\n' "$macos_version" "$xcode_version"
+          if [ "${macos_version%%.*}" != "$EXPECTED_MACOS" ]; then
+            echo "::error::Expected macOS $EXPECTED_MACOS"
+            exit 1
+          fi
+          if [ "${xcode_version%%$'\n'*}" != "Xcode $EXPECTED_XCODE" ]; then
+            echo "::error::Expected Xcode $EXPECTED_XCODE"
+            exit 1
+          fi
 
       # Inputs a variant does not define expand to '', which the action treats as unset.
       - name: Run action
