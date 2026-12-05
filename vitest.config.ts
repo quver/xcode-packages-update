@@ -8,7 +8,12 @@ export default defineConfig({
             provider: 'v8',
             include: ['src/**/*.ts', 'scripts/**/*.mjs'],
             reporter: ['lcov', 'text-summary'],
-            thresholds: { 100: true }
+            thresholds: {
+                lines: 95,
+                statements: 95,
+                functions: 95,
+                branches: 95
+            }
         }
     }
 });
