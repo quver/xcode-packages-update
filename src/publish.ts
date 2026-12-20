@@ -1,6 +1,7 @@
 import * as core from '@actions/core';
 import fs from 'node:fs';
-import { triggerDependabotUpdate } from './dependabot.js';
+import { type DependabotOptions, triggerDependabotUpdate, validateDependabotOptions } from './dependabot.js';
+import { submitDependencies } from './dependency-submission.js';
 import type { UpdateCheck } from './report-git.js';
 
 type CheckFlags = Pick<UpdateCheck, 'updatesAvailable' | 'checkComplete'>;
@@ -24,7 +25,7 @@ export function setCheckOutputs({ updatesAvailable, checkComplete }: CheckFlags)
     core.setOutput('checkComplete', String(checkComplete));
 }
 
-function trustedCheck(): CheckFlags & { repository: string } {
+function trustedCheck(): CheckFlags & { repository: string; sha: string; ref: string; runId: string } {
     const current = context();
     const { repository, ref, sha, runId, attempt } = current;
     if (
@@ -62,7 +63,7 @@ function trustedCheck(): CheckFlags & { repository: string } {
     if (typeof checkComplete !== 'boolean' || (updatesAvailable !== 'true' && updatesAvailable !== noMatch)) {
         throw new Error('Invalid release check flags in check_result.');
     }
-    return { repository, updatesAvailable, checkComplete };
+    return { repository, sha, ref, runId, updatesAvailable, checkComplete };
 }
 
 function publishSummary(text: string): void {
@@ -71,32 +72,69 @@ function publishSummary(text: string): void {
     core.setOutput('dependenciesChanged', 'false');
 }
 
-export async function publish(): Promise<void> {
-    if (core.getInput('update_provider') !== 'dependabot') {
-        throw new Error('Publishing requires update_provider set to dependabot.');
+export function dependencySubmissionRequested(): boolean {
+    const input = core.getInput('dependency_submission').toLowerCase();
+    if (input && input !== 'true' && input !== 'false') {
+        throw new Error('dependency_submission must be true or false.');
     }
-    const { repository, updatesAvailable, checkComplete } = trustedCheck();
-    setCheckOutputs({ updatesAvailable, checkComplete });
-    if (!checkComplete) core.warning('The release check was incomplete. Some packages could not be checked.');
-    if (updatesAvailable !== 'true') {
-        const reason = checkComplete ? 'No newer stable tags found.' : 'Release availability is unknown.';
-        publishSummary(`${reason} Skipped Dependabot.`);
-        return;
-    }
-    const token = core.getInput('github_token');
-    if (!token) throw new Error('Publishing a Dependabot update requires github_token with Contents write permission.');
-    core.setSecret(token);
+    return input === 'true';
+}
+
+function dependabotOptions(repository: string, token: string): DependabotOptions {
     const wait = core.getInput('dependabot_wait_seconds') || '0';
     if (!/^\d{1,3}$/.test(wait) || Number(wait) > 600) {
         throw new Error('dependabot_wait_seconds must be an integer from 0 to 600.');
     }
-    const job = await triggerDependabotUpdate({
+    return {
         repository,
         token,
         directory: core.getInput('dependabot_directory') || '/',
         targetBranch: core.getInput('dependabot_target_branch') || undefined,
         waitSeconds: Number(wait)
-    });
+    };
+}
+
+export async function publish(): Promise<void> {
+    const provider = core.getInput('update_provider');
+    const submit = dependencySubmissionRequested();
+    if (provider && provider !== 'dependabot')
+        throw new Error('Publishing only supports update_provider set to dependabot.');
+    if (!provider && !submit) throw new Error('Publishing requires update_provider or dependency_submission.');
+    const { repository, sha, ref, runId, updatesAvailable, checkComplete } = trustedCheck();
+    setCheckOutputs({ updatesAvailable, checkComplete });
+    if (!checkComplete) core.warning('The release check was incomplete. Some packages could not be checked.');
+    const token = core.getInput('github_token');
+    const update = provider && updatesAvailable === 'true' ? dependabotOptions(repository, token) : undefined;
+    if (submit || update) {
+        if (!token) throw new Error('Publishing requires github_token with Contents write permission.');
+        core.setSecret(token);
+    }
+
+    const summary: string[] = [];
+    if (submit) {
+        // Check both configurations before the first write.
+        if (update) validateDependabotOptions(update);
+        const id = await submitDependencies({
+            repository,
+            token,
+            sha,
+            ref,
+            runId,
+            project: core.getInput('project_file'),
+            workspace: core.getInput('workspace_file')
+        });
+        core.setOutput('dependency_snapshot_id', String(id));
+        summary.push(`Submitted dependency snapshot ${id}.`);
+    }
+    if (!update) {
+        if (provider) {
+            const reason = checkComplete ? 'No newer stable tags found.' : 'Release availability is unknown.';
+            summary.push(`${reason} Skipped Dependabot.`);
+        }
+        publishSummary(summary.join(' '));
+        return;
+    }
+    const job = await triggerDependabotUpdate(update);
     core.setOutput('dependabot_outcome', job.outcome);
     core.setOutput('dependabot_job_id', String(job.jobId));
     core.setOutput('dependabot_job_url', job.url);
@@ -104,12 +142,8 @@ export async function publish(): Promise<void> {
     core.setOutput('dependabot_pull_requests', JSON.stringify(job.pullRequests));
     core.setOutput('dependabot_errors', JSON.stringify(job.errors));
     const links = job.pullRequests.map((number) => `[#${number}](https://github.com/${repository}/pull/${number})`);
-    const summary = [
-        `[Dependabot job ${job.jobId}](${job.url}) is ${job.status}.`,
-        ...links,
-        ...job.errors,
-        job.pollingError
-    ].filter(Boolean);
+    summary.push(`[Dependabot job ${job.jobId}](${job.url}) is ${job.status}.`, ...links, ...job.errors);
+    if (job.pollingError) summary.push(job.pollingError);
     publishSummary(summary.join(' '));
     if (job.pollingError) throw new Error(job.pollingError);
     if (job.errors.length || ['failed', 'cancelled', 'completed_with_errors'].includes(job.status)) {

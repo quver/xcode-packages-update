@@ -19727,13 +19727,7 @@ function pinString(value) {
   if (typeof value !== "string" || value.length > MAX_PIN_FIELD_LENGTH) throw new Error(INVALID_LOCKFILE);
   return value;
 }
-function parseResolved(filePath) {
-  let content;
-  try {
-    content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
-  } catch {
-    throw new Error("Unable to read Package.resolved as a bounded regular file.");
-  }
+function parseResolved(content) {
   let parsed;
   try {
     parsed = JSON.parse(content);
@@ -19758,7 +19752,16 @@ function resolveVersion(state) {
   return state.revision ?? "";
 }
 function getPackagesWithInfo(filePath) {
-  const { pins, legacy } = parseResolved(filePath);
+  let content;
+  try {
+    content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
+  } catch {
+    throw new Error("Unable to read Package.resolved as a bounded regular file.");
+  }
+  return parsePackages(content);
+}
+function parsePackages(content) {
+  const { pins, legacy } = parseResolved(content);
   if (pins.length > MAX_PINS) throw new Error("Package.resolved exceeds the supported number of pins.");
   const packages = /* @__PURE__ */ new Map();
   for (const pin of pins) {

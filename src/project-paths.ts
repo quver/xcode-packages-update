@@ -104,15 +104,14 @@ export function xcodeArguments(container: string, scheme?: string): string[] {
     return scheme === undefined ? ['-project', container] : ['-workspace', container, '-scheme', scheme];
 }
 
+export function lockfilePath(container: string, workspace: boolean): string {
+    const directory = workspace ? container : path.join(container, 'project.xcworkspace');
+    return path.join(directory, 'xcshareddata', 'swiftpm', 'Package.resolved');
+}
+
 export function selectXcodeContainer(root: string, input: string, scheme?: string) {
     const container = safePath(root, path.resolve(root, input), 'directory');
-    const lockfileDirectory = scheme === undefined ? path.join(container, 'project.xcworkspace') : container;
-    const lockfile = safePath(
-        root,
-        path.join(lockfileDirectory, 'xcshareddata', 'swiftpm', 'Package.resolved'),
-        'file',
-        true
-    );
+    const lockfile = safePath(root, lockfilePath(container, scheme !== undefined), 'file', true);
 
     const workspaceScheme = scheme !== undefined && hasSharedScheme(root, container, scheme);
     if (workspaceScheme) workspaceMetadata(root, container);
