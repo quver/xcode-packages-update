@@ -1,14 +1,18 @@
 name: Xcode Packages Update
-description: Manage Swift packages with Xcode, check Git tags, report offline or request Dependabot updates.
+description: Manage Swift packages with Xcode, check Git tags, report offline or publish to GitHub.
 
 inputs:
   mode:
-    description: Use update or validate with Xcode, check for new Git tags, report offline or publish to request a Dependabot update.
+    description: Use update or validate with Xcode, check for new Git tags, report offline or publish to submit dependencies or request a Dependabot update.
     required: false
     default: update
   update_provider:
     description: Set to dependabot only in publish mode to trigger a configured Swift version update.
     required: false
+  dependency_submission:
+    description: In publish mode, submit the committed Swift pins to the GitHub dependency graph for one project or workspace.
+    required: false
+    default: 'false'
   github_token:
     description: Token with Contents write permission for publish mode only. Provide it in a separate trusted job.
     required: false
@@ -28,10 +32,10 @@ inputs:
     description: Path to the .xcodeproj within the checkout. Mutually exclusive with workspace_file.
     required: false
   workspace_file:
-    description: Path to the .xcworkspace within the checkout. Mutually exclusive with project_file. Requires scheme.
+    description: Path to the .xcworkspace within the checkout. Mutually exclusive with project_file. Requires scheme outside publish mode.
     required: false
   scheme:
-    description: Xcode scheme to use. Required when workspace_file is provided. Must be a shared scheme. Ignored when using project_file.
+    description: Xcode scheme to use. Required when workspace_file is provided outside publish mode. Must be a shared scheme. Ignored when using project_file.
     required: false
   update_strategy:
     description: Use lockfile to leave declarations unchanged. In check mode, use minimum, patch, minor or major to preview requirement changes without writing files.
@@ -66,6 +70,8 @@ inputs:
 outputs:
   check_result:
     description: Release check flags and GitHub workflow context for the separate publish job.
+  dependency_snapshot_id:
+    description: GitHub snapshot ID when dependency submission succeeded.
   dependabot_job_id:
     description: ID of the new or reused Dependabot job, if requested.
   dependabot_job_url:
@@ -85,7 +91,7 @@ outputs:
   checkComplete:
     description: 'Check and publish modes. true if every package could be compared with its highest stable Git tag, false otherwise.'
   summary:
-    description: 'Changes, release check results, package count or Dependabot job summary depending on mode.'
+    description: 'Changes, release check results, package count or publication summary depending on mode.'
   html_report_path:
     description: 'Path to the generated HTML dependency report (only set when html_report_path input is provided)'
   sbom_path:

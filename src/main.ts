@@ -19,7 +19,7 @@ import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
 import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
 import { existingOwnedDirectory } from './temp-dir.js';
-import { checkResult, publish, setCheckOutputs } from './publish.js';
+import { checkResult, dependencySubmissionRequested, publish, setCheckOutputs } from './publish.js';
 import { validateLockfile } from './validate.js';
 
 interface ReportOutput {
@@ -246,8 +246,15 @@ export async function run(): Promise<void> {
     const mode = core.getInput('mode') || 'update';
     const strategy = previewStrategy(mode, core.getInput('update_strategy'));
     if (mode === 'publish') return publish();
-    if (core.getInput('github_token') || core.getInput('update_provider') || core.getInput('check_result')) {
-        throw new Error('github_token, update_provider and check_result are only allowed in publish mode.');
+    if (
+        core.getInput('github_token') ||
+        core.getInput('update_provider') ||
+        core.getInput('check_result') ||
+        dependencySubmissionRequested()
+    ) {
+        throw new Error(
+            'github_token, update_provider, check_result and dependency_submission are only allowed in publish mode.'
+        );
     }
     if (!['update', 'report', 'check', 'validate'].includes(mode))
         throw new Error('mode must be update, report, check, validate or publish.');

@@ -1,3 +1,5 @@
+import { type GitHubCredentials, githubRequest, isId, validateCredentials } from './github.js';
+
 const REQUEST_TIMEOUT_MS = 15_000;
 const POLL_INTERVAL_MS = 5_000;
 const POST_OUTCOMES: Partial<Record<number, DependabotResult['outcome']>> = {
@@ -19,9 +21,7 @@ const ERROR_CODES = new Set([
     'update_not_possible'
 ]);
 
-export interface DependabotOptions {
-    repository: string;
-    token: string;
+export interface DependabotOptions extends GitHubCredentials {
     directory: string;
     targetBranch?: string;
     waitSeconds?: number;
@@ -35,10 +35,6 @@ export interface DependabotResult {
     pullRequests: number[];
     errors: string[];
     pollingError?: string;
-}
-
-function isId(value: unknown): value is number {
-    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 function parseJob(
@@ -88,25 +84,16 @@ async function requestJob(
     timeoutMs: number,
     previous?: DependabotResult
 ): Promise<DependabotResult | string> {
-    const { repository, token, directory, targetBranch } = options;
-    const endpoint = `https://api.github.com/repos/${repository}/dependabot/updates`;
     const signal = AbortSignal.timeout(timeoutMs);
     try {
-        const response = await fetch(previous ? `${endpoint}/${previous.jobId}` : endpoint, {
-            method: previous ? 'GET' : 'POST',
-            redirect: 'error',
+        const response = await githubRequest(
+            options,
+            previous ? `dependabot/updates/${previous.jobId}` : 'dependabot/updates',
             signal,
-            headers: {
-                Accept: 'application/vnd.github+json',
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-                'User-Agent': 'xcode-packages-update',
-                'X-GitHub-Api-Version': '2026-03-10'
-            },
-            body: previous
+            previous
                 ? undefined
-                : JSON.stringify({ package_ecosystem: 'swift', directory, target_branch: targetBranch })
-        });
+                : { package_ecosystem: 'swift', directory: options.directory, target_branch: options.targetBranch }
+        );
         const outcome = previous?.outcome ?? POST_OUTCOMES[response.status];
         if (!outcome || (previous && response.status !== 200)) {
             await response.body?.cancel();
@@ -120,11 +107,9 @@ async function requestJob(
     }
 }
 
-/** Submit once. A failed poll never loses a known job or resubmits an ambiguous request. */
-export async function triggerDependabotUpdate(options: DependabotOptions): Promise<DependabotResult> {
-    const { repository, token, directory, targetBranch, waitSeconds = 0 } = options;
-    if (!/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repository)) throw new Error('Invalid GitHub repository.');
-    if (!token || /\s/.test(token)) throw new Error('A GitHub token is required.');
+export function validateDependabotOptions(options: DependabotOptions): void {
+    validateCredentials(options);
+    const { directory, targetBranch, waitSeconds = 0 } = options;
     if (!directory.startsWith('/') || /[\p{Cc}\\]|(?:^|\/)\.{1,2}(?:\/|$)/u.test(directory)) {
         throw new Error('Specify a Dependabot directory relative to the repository root, starting with /.');
     }
@@ -134,7 +119,12 @@ export async function triggerDependabotUpdate(options: DependabotOptions): Promi
     if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 600) {
         throw new Error('Dependabot wait time must be an integer between 0 and 600 seconds.');
     }
+}
 
+/** Submit once. A failed poll never loses a known job or resubmits an ambiguous request. */
+export async function triggerDependabotUpdate(options: DependabotOptions): Promise<DependabotResult> {
+    validateDependabotOptions(options);
+    const { waitSeconds } = options;
     let job = await requestJob(options, REQUEST_TIMEOUT_MS);
     if (typeof job === 'string') throw new Error(job);
     if (!waitSeconds) return job;

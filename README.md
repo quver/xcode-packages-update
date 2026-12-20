@@ -11,7 +11,7 @@
 
 </div>
 
-Update Swift Package Manager dependencies or validate the current pins with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. Ask Dependabot to update Swift packages from a separate publishing job. All local modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
+Update Swift Package Manager dependencies or validate the current pins with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. Use a separate publishing job to request Dependabot updates or submit committed Swift packages to GitHub's dependency graph. All local modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
 
 ## Features
 
@@ -130,7 +130,26 @@ The example is manual so it can coexist with an existing Dependabot schedule. If
 
 The publish job needs no checkout. It compares the repository, ref, SHA, run ID and attempt with the upstream result. These checks cannot authenticate user-supplied JSON or verify what the other job checked out. Pass the output directly from the trusted check job as shown. Rerun both jobs together.
 
-Only `updatesAvailable=true` triggers a request. A partial match still produces a warning. A result of `false` or `unknown` skips submission. The action submits once and never opens a fallback PR. By default it returns the first response. A positive wait budget enables polling. A polling failure, timeout or job error fails the step after exporting the last known job details. Check the job log before retrying an ambiguous request.
+Only `updatesAvailable=true` triggers a Dependabot request. A partial match still produces a warning. A result of `false` or `unknown` skips Dependabot. The action submits once and never opens a fallback PR. By default it returns the first response. A positive wait budget enables polling. A polling failure, timeout or job error fails the step after exporting the last known job details. Check the job log before retrying an ambiguous request.
+
+### Submit committed Swift packages to the GitHub dependency graph
+
+In the trusted `publish` job above, replace the action's `with` block with the following to submit a snapshot without requesting an update. Use a protected token with **Contents: write** for this repository. For a workspace, replace `project_file` with `workspace_file`. Publishing needs no scheme or checkout.
+
+```yaml
+with:
+  mode: publish
+  dependency_submission: true
+  project_file: MyApp.xcodeproj
+  check_result: ${{ needs.check.outputs.result }}
+  github_token: ${{ secrets.DEPENDABOT_UPDATES_TOKEN }}
+```
+
+The action reads the selected `Package.resolved` from the [Contents API](https://docs.github.com/en/rest/repos/contents#get-repository-content) at the verified workflow commit. It ignores local changes and version proposals. Use the same repository-relative project or workspace path in both jobs. Run one submission per project. The normalized lockfile path keeps each project's snapshots together across runs and separates projects in a monorepo.
+
+[Manual snapshots take precedence](https://docs.github.com/en/rest/dependency-graph/dependency-submission) over GitHub's other dependency discovery methods. The action withholds the entire snapshot if it cannot identify every pin with an unambiguous, versioned Swift PURL. This includes branch and revision pins, local and registry packages, conflicting entries and malformed lockfiles. The lockfile must fit the 16 MiB read limit and the 150,000-token metadata parser limit. The snapshot leaves scope and direct or transitive relationships unspecified. GitHub can use the submitted versions for known vulnerability alerts.
+
+Add `update_provider: dependabot` to request both operations. The snapshot runs first, even when `updatesAvailable` is `false` or `unknown`. The `checkComplete` flag describes Git tag lookups only. An unsuccessful submission fails the step before any update request. If a later Dependabot request fails, the accepted snapshot remains published.
 
 ### Report on existing packages offline
 
@@ -294,22 +313,23 @@ Maintainers of this repository should also follow the [Release and Codecov envir
 
 ## Inputs
 
-For `publish`, omit the project, workspace, scheme and report paths. Provide the publishing inputs in that job only.
+Choose exactly one project or workspace for local modes and for dependency submission. For Dependabot alone, omit both paths. A `publish` job needs no scheme or report paths.
 
 | Input                         | Required                       | Default        | Description                                                                                                                                                                        |
 | ----------------------------- | ------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`                        | No                             | `update`       | `update` resolves with Xcode. `validate` verifies the pins with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline. `publish` requests an update. |
+| `mode`                        | No                             | `update`       | `update` resolves with Xcode. `validate` verifies the pins with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline. `publish` submits via GitHub. |
 | `project_file`                | Local, unless `workspace_file` | —              | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                                                           |
 | `workspace_file`              | Local, unless `project_file`   | —              | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                                                           |
-| `scheme`                      | Yes (if `workspace_file` set)  | —              | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                                                      |
+| `scheme`                      | Local workspace only           | —              | Shared Xcode scheme. Required with `workspace_file` outside publish mode.                                                                                                          |
 | `update_strategy`             | No                             | `lockfile`     | In `check`, preview requirement changes with `minimum`, `patch`, `minor` or `major`.                                                                                               |
 | `temporary_packages_dir_path` | No                             | `.spm-tmp`     | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                                                                     |
 | `html_report_path`            | No                             | —              | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                                                             |
 | `sbom_path`                   | No                             | —              | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                                                      |
 | `development_packages`        | No                             | —              | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions.                                       |
-| `update_provider`             | Publish only                   | —              | Set to `dependabot`.                                                                                                                                                               |
+| `dependency_submission`       | No                             | `false`        | Submit a complete snapshot of the committed lockfile in publish mode.                                                                                                              |
+| `update_provider`             | No                             | —              | Set to `dependabot` in publish mode to request Swift updates.                                                                                                                      |
 | `check_result`                | Publish only                   | —              | Pass the check output directly from the same workflow run and attempt.                                                                                                             |
-| `github_token`                | To request an update           | —              | GitHub token with Contents write permission in the target repository.                                                                                                              |
+| `github_token`                | For a GitHub API call          | —              | GitHub token with Contents write permission in the target repository.                                                                                                              |
 | `dependabot_directory`        | No                             | `/`            | Directory covered by the Swift entry.                                                                                                                                              |
 | `dependabot_target_branch`    | No                             | Default branch | Match the entry's target branch.                                                                                                                                                   |
 | `dependabot_wait_seconds`     | No                             | `0`            | Poll for up to 600 seconds. Zero returns the first response.                                                                                                                       |
@@ -323,7 +343,7 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 | `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` outside update mode.          |
 | `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check and publish modes)                         |
 | `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check and publish modes) |
-| `summary`             | Changes, release check results, package count or Dependabot job summary depending on mode                  |
+| `summary`             | Changes, release check results, package count or publication summary depending on mode                     |
 | `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                     |
 | `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                         |
 
@@ -332,6 +352,7 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 | Output                     | Description                                                                               |
 | -------------------------- | ----------------------------------------------------------------------------------------- |
 | `check_result`             | JSON from `check` containing both release flags and the GitHub workflow context           |
+| `dependency_snapshot_id`   | ID returned by GitHub after accepting a dependency snapshot                               |
 | `dependabot_outcome`       | Initial submission response, either `started` (201), `existing` (202) or `finished` (200) |
 | `dependabot_job_id`        | Job identifier                                                                            |
 | `dependabot_job_url`       | GitHub job link                                                                           |
@@ -339,7 +360,7 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 | `dependabot_pull_requests` | JSON array of PR numbers                                                                  |
 | `dependabot_errors`        | JSON array of sanitized job error codes. Unrecognized codes become `unknown_error`.       |
 
-Job outputs are absent when submission is skipped.
+Each operation sets its own outputs only when requested. A skipped Dependabot request leaves its job outputs unset.
 
 ## HTML dependency report
 
@@ -350,7 +371,7 @@ When `html_report_path` is set, the action writes an HTML file with a full depen
 - **Latest available** — highest stable tag found through Git (update and check modes)
 - **Type** — `📦 App` or `🛠 Development` (see [Dev package classification](#dev-package-classification))
 - **Change** — `✨ added`, `🗑 removed`, `⬆ updated`, or blank (update mode only)
-- **Release check** — whether a newer tag is available or why a package was skipped (check and publish modes)
+- **Release check** — whether a newer tag is available or why a package was skipped (check mode)
 
 Rows are colour-coded: green for added, yellow for updated, red with strikethrough for removed.
 

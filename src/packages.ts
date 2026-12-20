@@ -31,14 +31,7 @@ function pinString(value: unknown): string | undefined {
     return value;
 }
 
-function parseResolved(filePath: string): { pins: unknown[]; legacy: boolean } {
-    let content: string;
-    try {
-        content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
-    } catch {
-        throw new Error('Unable to read Package.resolved as a bounded regular file.');
-    }
-
+function parseResolved(content: string): { pins: unknown[]; legacy: boolean } {
     let parsed: unknown;
     try {
         parsed = JSON.parse(content);
@@ -67,7 +60,18 @@ function resolveVersion(state: ResolvedState): string {
 }
 
 export function getPackagesWithInfo(filePath: string): Map<string, PackageInfo> {
-    const { pins, legacy } = parseResolved(filePath);
+    let content: string;
+    try {
+        content = readRegularText(filePath, MAX_LOCKFILE_BYTES);
+    } catch {
+        throw new Error('Unable to read Package.resolved as a bounded regular file.');
+    }
+
+    return parsePackages(content);
+}
+
+export function parsePackages(content: string): Map<string, PackageInfo> {
+    const { pins, legacy } = parseResolved(content);
     if (pins.length > MAX_PINS) throw new Error('Package.resolved exceeds the supported number of pins.');
     const packages = new Map<string, PackageInfo>();
     for (const pin of pins) {
