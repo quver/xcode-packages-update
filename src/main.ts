@@ -6,7 +6,7 @@ import { StringDecoder } from 'string_decoder';
 import { prepareLockfile } from './lockfile-recovery.js';
 import { comparePackages, getPackagesWithInfo, type ComparedPin, type CompareResult } from './packages.js';
 import { selectXcodeContainer } from './project-paths.js';
-import { getLatestVersions } from './report-git.js';
+import { checkPackageUpdates, getLatestVersions, type UpdateCheck } from './report-git.js';
 import { buildDependencyGraph, classifyHtmlPackages, scanSelectedProjects } from './report-graph.js';
 import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
@@ -102,29 +102,65 @@ function summaryVersion(pin: ComparedPin): string {
     return `${transition} (${fields.join(' and ')} changed)`;
 }
 
-function summarizeChanges(diff: CompareResult): string[] {
-    const lines: string[] = [];
-    const limit = 64 * 1024;
-    const notice = () => `- … ${diff.changeCount - lines.length} more package changes`;
-    let bytes = 0;
+function* changeLines(diff: CompareResult): Iterable<string> {
     for (const status of ['removed', 'added', 'updated'] as const) {
         if (!diff.counts[status]) continue;
         const prefix = `- ${status}: ${status === 'added' ? '  ' : ''}`;
         for (const [identity, pin] of diff.packages) {
             if (pin.status !== status) continue;
-            const line = `${prefix}${markdownField(identity)}: ${summaryVersion(pin)}`;
-            const length = Buffer.byteLength(line);
-            if (bytes + length > limit) {
-                // Include the omission notice in the byte budget, dropping whole lines if necessary.
-                while (bytes + Buffer.byteLength(notice()) > limit) bytes -= Buffer.byteLength(lines.pop()!) + 1;
-                lines.push(notice());
-                return lines;
-            }
-            lines.push(line);
-            bytes += length + 1;
+            yield `${prefix}${markdownField(identity)}: ${summaryVersion(pin)}`;
         }
     }
+}
+
+function* checkLines(check: UpdateCheck): Iterable<string> {
+    // Keep available releases visible even when the skipped list exceeds the output budget.
+    for (const [identity, result] of check.packages) {
+        if (result.status === 'newer') {
+            yield `- available: ${markdownField(identity)}: ${markdownField(result.current)} → ${markdownField(result.latest)}`;
+        }
+    }
+    for (const [identity, result] of check.packages) {
+        if (result.status === 'skipped') yield `- skipped: ${markdownField(identity)} (${result.reason})`;
+    }
+}
+
+function boundedSummary(items: Iterable<string>, count: number, label: string, header?: string): string[] {
+    const lines = header ? [header] : [];
+    const limit = 64 * 1024;
+    const total = count + lines.length;
+    const notice = () => `- … ${total - lines.length} more ${label}`;
+    let bytes = header ? Buffer.byteLength(header) + 1 : 0;
+    for (const line of items) {
+        const length = Buffer.byteLength(line);
+        if (bytes + length > limit) {
+            // Include the omission notice in the byte budget, dropping whole lines if necessary.
+            while (bytes + Buffer.byteLength(notice()) > limit) bytes -= Buffer.byteLength(lines.pop()!) + 1;
+            lines.push(notice());
+            break;
+        }
+        lines.push(line);
+        bytes += length + 1;
+    }
     return lines;
+}
+
+function publishSummary(lines: string[], changed: boolean): void {
+    for (const line of lines) core.info(`[dependencies] ${logText(line)}`);
+    core.setOutput('dependenciesChanged', String(changed));
+    core.setOutput('summary', lines.join('\n'));
+}
+
+function publishCheck(check: UpdateCheck): void {
+    const skipped = check.packages.size - check.latest.size;
+    const availability =
+        check.updatesAvailable === 'unknown'
+            ? 'Update availability unknown.'
+            : `Newer stable tags found: ${check.newerCount}.`;
+    const header = `${availability} Skipped: ${skipped}. Project compatibility was not checked.`;
+    core.setOutput('updatesAvailable', check.updatesAvailable);
+    core.setOutput('checkComplete', String(check.checkComplete));
+    publishSummary(boundedSummary(checkLines(check), check.newerCount + skipped, 'package checks', header), false);
 }
 
 function xcodeLogger() {
@@ -171,7 +207,8 @@ async function resolvePackages(args: string[], scratchDirectory: string): Promis
 
 export async function run(): Promise<void> {
     const mode = core.getInput('mode') || 'update';
-    if (mode !== 'update' && mode !== 'report') throw new Error('mode must be update or report.');
+    if (mode !== 'update' && mode !== 'report' && mode !== 'check')
+        throw new Error('mode must be update, report or check.');
 
     const projectInput = core.getInput('project_file');
     const workspaceInput = core.getInput('workspace_file');
@@ -209,6 +246,7 @@ export async function run(): Promise<void> {
 
     const after = getPackagesWithInfo(safePath(root, packageResolved, 'file'));
     const diff = update && comparePackages(update.before, after);
+    const check = mode === 'check' ? await checkPackageUpdates(after) : undefined;
     if (sbom) publishReport(sbom, 'sbom_path', generateSbom(after, devPackages));
     if (html) {
         const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
@@ -216,24 +254,21 @@ export async function run(): Promise<void> {
         const directory = update && existingOwnedDirectory(update.scratch);
         const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;
         const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {
-            offline: mode === 'report'
+            offline: mode === 'report',
+            check
         });
         publishReport(html, 'html_report_path', content);
     }
 
     update?.finishResolution();
 
-    if (!diff) {
+    if (check) {
+        publishCheck(check);
+    } else if (diff) {
+        core.info(diff.changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
+        publishSummary(boundedSummary(changeLines(diff), diff.changeCount, 'package changes'), diff.changeCount > 0);
+    } else {
         const summary = `Offline report from Package.resolved (${after.size} package${after.size === 1 ? '' : 's'}). Updates were not checked.`;
-        core.info(summary);
-        core.setOutput('dependenciesChanged', 'false');
-        core.setOutput('summary', summary);
-        return;
+        publishSummary([summary], false);
     }
-
-    const lines = summarizeChanges(diff);
-    core.info(diff.changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
-    for (const line of lines) core.info(`[dependencies] ${logText(line)}`);
-    core.setOutput('dependenciesChanged', diff.changeCount ? 'true' : 'false');
-    core.setOutput('summary', lines.join('\n'));
 }

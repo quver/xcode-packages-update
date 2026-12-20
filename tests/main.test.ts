@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -6,9 +8,10 @@ import { run } from '../src/main.js';
 import { run as post } from '../src/post.js';
 import type { ExecOptions } from '@actions/exec';
 
-const { mockExec, mockLatest, mockInfo, mockWarning, setFailed, inputs, outputs, state } = vi.hoisted(() => ({
+const { mockExec, mockLatest, mockGit, mockInfo, mockWarning, setFailed, inputs, outputs, state } = vi.hoisted(() => ({
     mockExec: vi.fn(),
     mockLatest: vi.fn(),
+    mockGit: vi.fn(),
     mockInfo: vi.fn(),
     mockWarning: vi.fn(),
     setFailed: vi.fn(),
@@ -27,7 +30,11 @@ vi.mock('@actions/core', () => ({
     setFailed
 }));
 vi.mock('@actions/exec', () => ({ exec: mockExec }));
-vi.mock('../src/report-git.js', () => ({ getLatestVersions: mockLatest }));
+vi.mock('node:child_process', () => ({ spawn: mockGit }));
+vi.mock('../src/report-git.js', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../src/report-git.js')>()),
+    getLatestVersions: mockLatest
+}));
 
 let temporary: string;
 let checkout: string;
@@ -111,6 +118,8 @@ describe('dependency resolution', () => {
         );
         expect(outputs.get('dependenciesChanged')).toBe('false');
         expect(outputs.get('summary')).toBe('');
+        expect(outputs.has('updatesAvailable')).toBe(false);
+        expect(outputs.has('checkComplete')).toBe(false);
         expect(fs.readFileSync(originalScratch, 'utf8')).toBe('existing file');
         expect(fs.readdirSync(runner)).toEqual([]);
         expect(fs.existsSync(mockExec.mock.calls[0][1].at(-1))).toBe(false);
@@ -466,6 +475,121 @@ describe('report publication', () => {
         return html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)?.find((row) => row.includes(`>${name}</a>`));
     }
 
+    describe('release checks', () => {
+        function returnTag(tag: string) {
+            mockGit.mockImplementationOnce(() => {
+                const child = Object.assign(new EventEmitter(), {
+                    stdout: new PassThrough(),
+                    stderr: new PassThrough()
+                });
+                queueMicrotask(() => {
+                    child.stdout.write(`${'a'.repeat(40)}\trefs/tags/${tag}\n`);
+                    child.emit('close', 0);
+                });
+                return child;
+            });
+        }
+
+        beforeEach(() => {
+            inputs.set('mode', 'check');
+        });
+
+        afterEach(() => {
+            expect(mockExec).not.toHaveBeenCalled();
+            expect(mockLatest).not.toHaveBeenCalled();
+            expect(state.size).toBe(0);
+        });
+
+        test('shares Git results across Markdown and HTML while preserving the original lockfile and SBOM versions', async () => {
+            const lock = projectWithAppAndTestPackages();
+            lock.pins[0].state.version = '1.0.2';
+            lock.pins.push({ identity: 'docs `preview`<img>\n##[error]', state: { branch: 'main' } });
+            const original = JSON.stringify(lock);
+            write(lockfile, original);
+            returnTag('v1.0.10');
+            returnTag('2.0.0');
+            inputs.set('html_report_path', 'report.html');
+            inputs.set('sbom_path', path.join(runner, 'sbom.json'));
+            await run();
+            await post();
+
+            expect(mockGit).toHaveBeenCalledTimes(2);
+            expect(outputs.get('dependenciesChanged')).toBe('false');
+            expect(outputs.get('updatesAvailable')).toBe('true');
+            expect(outputs.get('checkComplete')).toBe('false');
+            expect(outputs.get('summary')?.split('\n')).toEqual([
+                'Newer stable tags found: 1. Skipped: 1. Project compatibility was not checked.',
+                '- available: ` example `: ` 1.0.2 ` → ` 1.0.10 `',
+                '- skipped: `` docs `preview`<img>\\u{a}##[error] `` (No stable pinned version)'
+            ]);
+            expect(mockInfo.mock.calls.flat().join('')).not.toContain('##[');
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+            expect(fs.readdirSync(checkout).sort()).toEqual(['MyApp.xcodeproj', 'report.html']);
+            expect(fs.readdirSync(runner)).toEqual(['sbom.json']);
+            expect(outputs.get('html_report_path')).toBe('report.html');
+            expect(outputs.get('sbom_path')).toBe(path.join(runner, 'sbom.json'));
+            const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+            expect(html).toContain(
+                'Checked 2 of 3 packages for newer stable tags. Project compatibility was not checked.'
+            );
+            expect(html).toContain('<th>Release check</th>');
+            expect(html).toContain('<th>Latest available</th>');
+            expect(html).not.toMatch(/Dependency graph|<th>Change<|Added:|Updated:|Removed:|<img>/);
+            expect(packageRow(html, 'example')).toContain('<code>1.0.2</code>');
+            expect(packageRow(html, 'example')).toContain('<code>1.0.10</code>');
+            expect(packageRow(html, 'example')).toContain('Newer tag available');
+            expect(packageRow(html, 'test-helpers')).toContain('No newer tag');
+            expect(html).toContain('Skipped: No stable pinned version');
+            const sbom = fs.readFileSync(path.join(runner, 'sbom.json'), 'utf8');
+            expect(sbom).not.toContain('1.0.10');
+            expect(JSON.parse(sbom).components).toContainEqual(
+                expect.objectContaining({ name: 'example', version: '1.0.2' })
+            );
+        });
+
+        test.each([
+            ['1.0.1', 'true', 'true', '- available:'],
+            ['1.0.0', 'false', 'true', 'Newer stable tags found: 0. Skipped: 0.'],
+            ['2.0.0-rc.1', 'unknown', 'false', 'No stable version tags']
+        ])('publishes the availability of %s without report paths', async (tag, available, complete, expected) => {
+            returnTag(tag);
+            await run();
+            expect(outputs.get('updatesAvailable')).toBe(available);
+            expect(outputs.get('checkComplete')).toBe(complete);
+            expect(outputs.get('dependenciesChanged')).toBe('false');
+            expect(outputs.get('summary')).toContain(expected);
+            if (available === 'unknown') expect(outputs.get('summary')).toContain('Update availability unknown.');
+            expect(outputs.has('html_report_path')).toBe(false);
+            expect(outputs.has('sbom_path')).toBe(false);
+        });
+
+        test('keeps new releases and the skipped count visible when the Markdown summary is truncated', async () => {
+            const lock = JSON.parse(resolved('1.0.0'));
+            const skipped = Array.from({ length: 10 }, (_, index) => ({ identity: `${index}${'界'.repeat(4096)}` }));
+            lock.pins.unshift(...skipped);
+            write(lockfile, JSON.stringify(lock));
+            returnTag('2.0.0');
+            await run();
+            const summary = outputs.get('summary')!;
+            expect(Buffer.byteLength(summary)).toBeLessThanOrEqual(64 * 1024);
+            expect(summary).toContain('Skipped: 10.');
+            expect(summary).toContain('- available: ` example `: ` 1.0.0 ` → ` 2.0.0 `');
+            expect(summary.split('\n').at(-1)).toBe('- … 5 more package checks');
+            expect(outputs.get('updatesAvailable')).toBe('true');
+            expect(outputs.get('checkComplete')).toBe('false');
+        });
+
+        test('rejects invalid lockfiles before contacting Git or writing reports', async () => {
+            inputs.set('html_report_path', 'report.html');
+            write(lockfile, 'invalid');
+            await expect(run()).rejects.toThrow('invalid format');
+            expect(mockGit).not.toHaveBeenCalled();
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe('invalid');
+            expect(outputs.size).toBe(0);
+            expect(fs.existsSync(path.join(checkout, 'report.html'))).toBe(false);
+        });
+    });
+
     describe('offline reports', () => {
         beforeEach(() => {
             inputs.set('mode', 'report');
@@ -474,6 +598,9 @@ describe('report publication', () => {
         afterEach(() => {
             expect(mockExec).not.toHaveBeenCalled();
             expect(mockLatest).not.toHaveBeenCalled();
+            expect(mockGit).not.toHaveBeenCalled();
+            expect(outputs.has('updatesAvailable')).toBe(false);
+            expect(outputs.has('checkComplete')).toBe(false);
             expect(state.size).toBe(0);
         });
 

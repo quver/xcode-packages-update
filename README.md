@@ -11,7 +11,7 @@
 
 </div>
 
-Update Swift Package Manager dependencies with Xcode or inspect the current `Package.resolved` offline. Both modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
+Update Swift Package Manager dependencies with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. All modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
 
 ## Features
 
@@ -25,11 +25,35 @@ Update Swift Package Manager dependencies with Xcode or inspect the current `Pac
 
 By default, `mode: update` runs Xcode on macOS and reports changes. The update examples use v5. For existing v4 workflows, see [the migration guide](#migrate-from-v4-to-v500).
 
+The development version adds `check` and `report`. Pin the action to a commit that includes the mode you need. The published v5 action always runs an update.
+
+### Check for newer releases without Xcode
+
+Use `mode: check` on Linux or macOS with Git and a valid `Package.resolved`. The action reads the existing pins, queries their Git repositories and leaves the lockfile unchanged. Run this mode on trusted checkouts because repository addresses come from the lockfile.
+
+```yaml
+with:
+  mode: check
+  project_file: 'MyApp.xcodeproj'
+  html_report_path: '${{ runner.temp }}/spm-report/deps.html'
+```
+
+For a workspace, use `workspace_file` and `scheme` in place of `project_file`. Report paths are optional. The action compares each pinned `state.version` numerically with the highest stable tag in the form `1.2.3` or `v1.2.3`. A newer tag may fall outside the project's version requirements. Use `update` to resolve dependencies with Xcode.
+
+| Result                                                          | `updatesAvailable` | `checkComplete` |
+| --------------------------------------------------------------- | ------------------ | --------------- |
+| Newer tag found for at least one package, all packages checked  | `true`             | `true`          |
+| Newer tag found for at least one package, some packages skipped | `true`             | `false`         |
+| No newer tags found, all packages checked                       | `false`            | `true`          |
+| No newer tags found, some packages skipped                      | `unknown`          | `false`         |
+
+The Markdown `summary` lists newer tags and explains skipped packages. Branches, revisions, prereleases, unsupported sources, missing stable tags and failed Git lookups can leave the check incomplete. The action runs up to 128 lookups with at most eight in parallel, a 15-second timeout per lookup and a 30-second overall lookup budget. Results that exceed the Git output limits are discarded. Summaries longer than 64 KiB include an omitted-entry count. The HTML report lists all packages and the SBOM retains the pinned versions.
+
+Git tag lookups in both `check` and `update` inherit only `PATH`, `HOME`, `XDG_CONFIG_HOME` and `SSH_AUTH_SOCK`. On self-hosted runners, configure proxies and SSH through Git or SSH configuration files. Environment overrides such as `GIT_SSH_COMMAND` are ignored.
+
 ### Report on existing packages offline
 
 Use `mode: report` on Linux or macOS with a checked-out project or workspace. This mode requires a valid `Package.resolved` and leaves it untouched. The action reads local files only and runs neither Xcode nor Git.
-
-Report mode is available in the development version. Pin the action to a commit that includes it before using these inputs. The published v5 action always runs an update.
 
 ```yaml
 with:
@@ -176,7 +200,7 @@ Maintainers of this repository should also follow the [Release and Codecov envir
 
 | Input                         | Required                      | Default    | Description                                                                                                                                  |
 | ----------------------------- | ----------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`                        | No                            | `update`   | `update` resolves dependencies with Xcode. `report` reads the existing lockfile offline.                                                     |
+| `mode`                        | No                            | `update`   | `update` resolves with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline.                                  |
 | `project_file`                | Yes (if no `workspace_file`)  | —          | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                     |
 | `workspace_file`              | Yes (if no `project_file`)    | —          | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                     |
 | `scheme`                      | Yes (if `workspace_file` set) | —          | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                |
@@ -189,12 +213,14 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 
 ## Outputs
 
-| Output                | Description                                                                                                |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `dependenciesChanged` | `'true'` if a package was added, removed, or changed version, branch, revision, repository, or source kind |
-| `summary`             | Human-readable list of changes in update mode or a package count in report mode                            |
-| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                     |
-| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                         |
+| Output                | Description                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` in check and report modes. |
+| `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check mode only)                              |
+| `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check mode only)      |
+| `summary`             | Changes in update mode, newer tags and skipped packages in check mode or a package count in report mode |
+| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                  |
+| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                      |
 
 ## HTML dependency report
 
@@ -202,9 +228,10 @@ When `html_report_path` is set, the action writes an HTML file with a full depen
 
 - **Package** — repository name, linked to the source URL
 - **Version** — pinned version, shown as `old → new` for updated packages
-- **Latest available** — highest stable release found through Git (update mode only)
+- **Latest available** — highest stable tag found through Git (update and check modes)
 - **Type** — `📦 App` or `🛠 Development` (see [Dev package classification](#dev-package-classification))
 - **Change** — `✨ added`, `🗑 removed`, `⬆ updated`, or blank (update mode only)
+- **Release check** — whether a newer tag is available or why a package was skipped (check mode only)
 
 Rows are colour-coded: green for added, yellow for updated, red with strikethrough for removed.
 

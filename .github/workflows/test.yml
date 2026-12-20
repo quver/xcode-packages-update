@@ -61,6 +61,43 @@ jobs:
           done
           test -z "$(git status --porcelain -- tests/fixtures)"
 
+      - name: Prepare local Git tag responses
+        id: tags
+        run: |
+          stub="$(mktemp -d "$RUNNER_TEMP/check-XXXXXX")"
+          cat > "$stub/git" <<'GIT'
+          #!/bin/sh
+          case "$*" in
+            *swift-numerics*) exit 12 ;;
+          esac
+          printf 'aaaaaaa\trefs/tags/1.0.2\naaaaaaa\trefs/tags/v1.0.10\n'
+          GIT
+          chmod +x "$stub/git"
+          echo "path=$stub:$PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Check releases with a partial response
+        id: check
+        uses: ./
+        env:
+          PATH: ${{ steps.tags.outputs.path }}
+        with:
+          mode: check
+          project_file: tests/fixtures/TestApp/TestApp.xcodeproj
+          html_report_path: reports/check.html
+
+      - name: Verify the partial check and unchanged fixtures
+        env:
+          CHANGED: ${{ steps.check.outputs.dependenciesChanged }}
+          AVAILABLE: ${{ steps.check.outputs.updatesAvailable }}
+          COMPLETE: ${{ steps.check.outputs.checkComplete }}
+        run: |
+          test "$CHANGED" = false
+          test "$AVAILABLE" = true
+          test "$COMPLETE" = false
+          grep -q '1.0.10' reports/check.html
+          grep -q 'Skipped:' reports/check.html
+          test -z "$(git status --porcelain -- tests/fixtures)"
+
       - name: Save coverage report
         id: coverage-report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
