@@ -495,14 +495,14 @@ describe('report publication', () => {
     }
 
     describe('release checks', () => {
-        function returnTag(tag: string) {
+        function returnTags(...tags: string[]) {
             mockGit.mockImplementationOnce(() => {
                 const child = Object.assign(new EventEmitter(), {
                     stdout: new PassThrough(),
                     stderr: new PassThrough()
                 });
                 queueMicrotask(() => {
-                    child.stdout.write(`${'a'.repeat(40)}\trefs/tags/${tag}\n`);
+                    for (const tag of tags) child.stdout.write(`${'a'.repeat(40)}\trefs/tags/${tag}\n`);
                     child.emit('close', 0);
                 });
                 return child;
@@ -519,14 +519,157 @@ describe('report publication', () => {
             expect(state.size).toBe(0);
         });
 
+        function declare(version: Record<string, string>, directory = project) {
+            const metadata = JSON.stringify({ packages: [{ kind: 'remote', repository: appLocation, version }] });
+            write(path.join(directory, 'project.xcproj'), metadata);
+            return metadata;
+        }
+
+        test.each([
+            ['lockfile', ''],
+            ['minimum', 'Provisional minimum 1.2.3 (upToNextMajorVersion 1.0.0 → 1.2.3)'],
+            ['patch', 'Proposed 1.2.4 (upToNextMajorVersion 1.0.0 → 1.2.4)'],
+            ['minor', 'Proposed 1.3.0 (upToNextMajorVersion 1.0.0 → 1.3.0)'],
+            ['major', 'Proposed 2.0.0 (upToNextMajorVersion 1.0.0 → 2.0.0)']
+        ])('previews %s without changing the release check, project, lockfile or SBOM', async (strategy, expected) => {
+            const original = declare({ 'up-to-next-major-version': '1.0.0' });
+            const lock = JSON.parse(resolved('1.2.3'));
+            lock.pins.push({ identity: 'transitive', location: testLocation, state: { version: '1.0.0' } });
+            const before = JSON.stringify(lock);
+            write(lockfile, before);
+            inputs.set('update_strategy', strategy);
+            inputs.set('html_report_path', 'report.html');
+            inputs.set('sbom_path', 'report.json');
+            returnTags('2.0.0', '1.2.4', 'v1.3.0', '1.2.3', '1.2.0', '1.2.6-beta', '3.0.0-rc.1');
+            returnTags('1.0.1');
+
+            await run();
+            await post();
+
+            expect(mockGit).toHaveBeenCalledTimes(2);
+            expect(outputs.get('dependenciesChanged')).toBe('false');
+            expect(outputs.get('updatesAvailable')).toBe('true');
+            expect(outputs.get('checkComplete')).toBe('true');
+            expect(JSON.parse(outputs.get('check_result')!)).toMatchObject({
+                updatesAvailable: 'true',
+                checkComplete: true
+            });
+            const summary = outputs.get('summary')!;
+            const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+            expect(summary.split('\n')[1]).toBe('- available: ` example `: ` 1.2.3 ` → ` 2.0.0 `');
+            expect(packageRow(html, 'example')).toContain('<code>2.0.0</code>');
+            if (strategy === 'lockfile') {
+                expect(summary).not.toContain('preview');
+                expect(html).not.toContain('Requirement preview');
+            } else {
+                expect(summary).toContain(`- preview: \` example \` pinned at \` 1.2.3 \` — \` ${expected} \``);
+                expect(summary).not.toContain('- preview: ` transitive `');
+                expect(html).toContain(`Requirement preview (${strategy})`);
+                expect(packageRow(html, 'example')).toContain(expected);
+                expect(packageRow(html, 'transitive')).toContain('Managed by the resolver');
+            }
+            expect(fs.readFileSync(path.join(project, 'project.xcproj'), 'utf8')).toBe(original);
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe(before);
+            const sbom = fs.readFileSync(path.join(checkout, 'report.json'), 'utf8');
+            expect(sbom).toContain('1.2.3');
+            expect(sbom).not.toContain('1.2.4');
+        });
+
+        test('intersects explicit range ceilings across PBX and JSON workspace projects', async () => {
+            const workspace = path.join(checkout, 'App.xcworkspace');
+            const second = path.join(checkout, 'Two.xcodeproj');
+            write(
+                path.join(workspace, 'contents.xcworkspacedata'),
+                `<Workspace>
+                <FileRef location="group:MyApp.xcodeproj"/>
+                <FileRef location="group:Two.xcodeproj"/>
+                <FileRef location="group:Three.xcodeproj"/>
+            </Workspace>`
+            );
+            write(path.join(workspace, 'xcshareddata/xcschemes/App.xcscheme'), '');
+            write(path.join(workspace, 'xcshareddata/swiftpm/Package.resolved'), resolved('1.2.3'));
+            declare({ 'version-range': '1.0..<1.9.0' });
+            write(
+                path.join(second, 'project.pbxproj'),
+                `{
+                rootObject = PROJECT;
+                objects = {
+                    PROJECT = { isa = PBXProject; packageReferences = (EXAMPLE); };
+                    EXAMPLE = { isa = XCRemoteSwiftPackageReference; repositoryURL = "${appLocation}";
+                        requirement = {kind = versionRange; minimumVersion = 1.2.0; maximumVersion = 1.3.0; };
+                    };
+                };
+            }`
+            );
+            declare(
+                { 'version-range-min': '1.1.0', 'version-range-max': '2.0.0' },
+                path.join(checkout, 'Three.xcodeproj')
+            );
+            inputs.delete('project_file');
+            inputs.set('workspace_file', 'App.xcworkspace');
+            inputs.set('scheme', 'App');
+            inputs.set('update_strategy', 'major');
+            inputs.set('html_report_path', 'report.html');
+            returnTags('1.2.4', '1.3.0', '1.2.10', '2.0.0', '1.2.9');
+            await run();
+            const summary = outputs.get('summary')!;
+            expect(mockGit).toHaveBeenCalledTimes(1);
+            expect(summary).toContain('Proposed 1.2.10');
+            expect(summary).toContain('versionRange 1.0..<1.9.0 → 1.2.10..<1.9.0');
+            expect(summary).toContain('versionRange 1.2.0..<1.3.0 → 1.2.10..<1.3.0');
+            expect(summary).toContain('versionRange 1.1.0..<2.0.0 → 1.2.10..<2.0.0');
+            expect(fs.readFileSync(path.join(checkout, 'report.html'), 'utf8')).toContain('1.2.10..&lt;1.3.0');
+        });
+
+        test('blocks ambiguous previews without suppressing newer tag detection', async () => {
+            declare({ version: '1.0.0' });
+            const lock = JSON.parse(resolved('1.0.0'));
+            lock.pins.push({ ...lock.pins[0], identity: 'alias' });
+            write(lockfile, JSON.stringify(lock));
+            inputs.set('update_strategy', 'major');
+            inputs.set('html_report_path', 'report.html');
+            returnTags('2.0.0');
+            returnTags('2.0.0');
+            await run();
+            expect(outputs.get('summary')).toContain('incomplete or ambiguous project requirements');
+            expect(outputs.get('updatesAvailable')).toBe('true');
+            expect(outputs.get('summary')).not.toContain('Proposed');
+            expect(fs.readFileSync(path.join(checkout, 'report.html'), 'utf8')).toContain(
+                'Incomplete project requirements'
+            );
+        });
+
+        test('distinguishes no direct requirements from incomplete discovery', async () => {
+            write(path.join(project, 'project.xcproj'), '{"packages":[]}');
+            inputs.set('update_strategy', 'patch');
+            returnTags('1.0.1');
+            await run();
+            expect(outputs.get('summary')).toContain('No direct requirements found.');
+        });
+
+        test.each([
+            ['check', 'invalid'],
+            ['update', 'patch'],
+            ['validate', 'major'],
+            ['report', 'minimum'],
+            ['publish', 'minor']
+        ])('rejects invalid %s and %s combinations before any writes', async (mode, strategy) => {
+            inputs.set('mode', mode);
+            inputs.set('update_strategy', strategy);
+            await expect(run()).rejects.toThrow('update_strategy');
+            expect(mockGit).not.toHaveBeenCalled();
+            expect(outputs.size).toBe(0);
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe(resolved('1.0.0'));
+        });
+
         test('shares Git results across Markdown and HTML while preserving the original lockfile and SBOM versions', async () => {
             const lock = projectWithAppAndTestPackages();
             lock.pins[0].state.version = '1.0.2';
             lock.pins.push({ identity: 'docs `preview`<img>\n##[error]', state: { branch: 'main' } });
             const original = JSON.stringify(lock);
             write(lockfile, original);
-            returnTag('v1.0.10');
-            returnTag('2.0.0');
+            returnTags('v1.0.10');
+            returnTags('2.0.0');
             inputs.set('html_report_path', 'report.html');
             inputs.set('sbom_path', path.join(runner, 'sbom.json'));
             await run();
@@ -571,7 +714,7 @@ describe('report publication', () => {
             ['1.0.0', 'false', 'true', 'Newer stable tags found: 0. Skipped: 0.'],
             ['2.0.0-rc.1', 'unknown', 'false', 'No stable version tags']
         ])('publishes the availability of %s without report paths', async (tag, available, complete, expected) => {
-            returnTag(tag);
+            returnTags(tag);
             await run();
             expect(outputs.get('updatesAvailable')).toBe(available);
             expect(outputs.get('checkComplete')).toBe(complete);
@@ -587,7 +730,7 @@ describe('report publication', () => {
             const skipped = Array.from({ length: 10 }, (_, index) => ({ identity: `${index}${'界'.repeat(4096)}` }));
             lock.pins.unshift(...skipped);
             write(lockfile, JSON.stringify(lock));
-            returnTag('2.0.0');
+            returnTags('2.0.0');
             await run();
             const summary = outputs.get('summary')!;
             expect(Buffer.byteLength(summary)).toBeLessThanOrEqual(64 * 1024);

@@ -4,9 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import { StringDecoder } from 'string_decoder';
 import { prepareLockfile } from './lockfile-recovery.js';
-import { comparePackages, getPackagesWithInfo, type ComparedPin, type CompareResult } from './packages.js';
+import {
+    comparePackages,
+    getPackagesWithInfo,
+    type ComparedPin,
+    type CompareResult,
+    type PackageInfo
+} from './packages.js';
 import { selectXcodeContainer } from './project-paths.js';
-import { checkPackageUpdates, getLatestVersions, type UpdateCheck } from './report-git.js';
+import { getLatestVersions } from './report-git.js';
+import { checkReleases, previewStrategy, type ReleaseReport } from './requirement-preview.js';
 import { buildDependencyGraph, classifyHtmlPackages, scanSelectedProjects } from './report-graph.js';
 import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
@@ -115,11 +122,16 @@ function* changeLines(diff: CompareResult): Iterable<string> {
     }
 }
 
-function* checkLines(check: UpdateCheck): Iterable<string> {
-    // Keep available releases visible even when the skipped list exceeds the output budget.
+function* checkLines(check: ReleaseReport, pins: ReadonlyMap<string, PackageInfo>): Iterable<string> {
+    // Keep available releases visible even when the preview or skipped list exceeds the output budget.
     for (const [identity, result] of check.packages) {
         if (result.status === 'newer') {
             yield `- available: ${markdownField(identity)}: ${markdownField(result.current)} → ${markdownField(result.latest)}`;
+        }
+    }
+    if (check.preview?.entries) {
+        for (const [identity, description] of check.preview.entries) {
+            yield `- preview: ${markdownField(identity)} pinned at ${markdownField(pins.get(identity)!.version)} — ${markdownField(description)}`;
         }
     }
     for (const [identity, result] of check.packages) {
@@ -153,16 +165,24 @@ function publishSummary(lines: string[], changed: boolean): void {
     core.setOutput('summary', lines.join('\n'));
 }
 
-function publishCheck(check: UpdateCheck): void {
+function publishCheck(check: ReleaseReport, pins: ReadonlyMap<string, PackageInfo>): void {
     const skipped = check.packages.size - check.latest.size;
     const availability =
         check.updatesAvailable === 'unknown'
             ? 'Update availability unknown.'
             : `Newer stable tags found: ${check.newerCount}.`;
-    const header = `${availability} Skipped: ${skipped}. Project compatibility was not checked.`;
+    let header = `${availability} Skipped: ${skipped}.`;
+    if (check.preview) {
+        header += ` Requirement preview (${check.preview.strategy}). Xcode resolution was not run.`;
+        if (!check.preview.entries) header += ' Skipped due to incomplete or ambiguous project requirements.';
+        else if (!check.preview.entries.size) header += ' No direct requirements found.';
+    } else {
+        header += ' Project compatibility was not checked.';
+    }
     core.setOutput('check_result', checkResult(check));
     setCheckOutputs(check);
-    publishSummary(boundedSummary(checkLines(check), check.newerCount + skipped, 'package checks', header), false);
+    const count = check.newerCount + skipped + (check.preview?.entries?.size ?? 0);
+    publishSummary(boundedSummary(checkLines(check, pins), count, 'package checks', header), false);
 }
 
 function xcodeLogger() {
@@ -224,6 +244,7 @@ async function resolvePackages(args: string[], scratchDirectory: string, validat
 
 export async function run(): Promise<void> {
     const mode = core.getInput('mode') || 'update';
+    const strategy = previewStrategy(mode, core.getInput('update_strategy'));
     if (mode === 'publish') return publish();
     if (core.getInput('github_token') || core.getInput('update_provider') || core.getInput('check_result')) {
         throw new Error('github_token, update_provider and check_result are only allowed in publish mode.');
@@ -267,12 +288,15 @@ export async function run(): Promise<void> {
             ? await validateLockfile(root, selection, resolvePackages)
             : getPackagesWithInfo(safePath(root, packageResolved, 'file'));
     const diff = update && comparePackages(update.before, after);
-    const check = mode === 'check' ? await checkPackageUpdates(after) : undefined;
+    const scan =
+        html || strategy
+            ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages)
+            : undefined;
+    const check = mode === 'check' ? await checkReleases(after, strategy, scan?.requirements) : undefined;
     const readOnlyTitle =
         mode === 'validate' ? 'Xcode validated Package.resolved' : 'Offline report from Package.resolved';
     if (sbom) publishReport(sbom, 'sbom_path', generateSbom(after, devPackages));
-    if (html) {
-        const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
+    if (html && scan) {
         const latest = update ? await getLatestVersions(after) : undefined;
         const directory = update && existingOwnedDirectory(update.scratch);
         const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;
@@ -287,7 +311,7 @@ export async function run(): Promise<void> {
     update?.finishResolution();
 
     if (check) {
-        publishCheck(check);
+        publishCheck(check, after);
     } else if (diff) {
         core.info(diff.changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
         publishSummary(boundedSummary(changeLines(diff), diff.changeCount, 'package changes'), diff.changeCount > 0);

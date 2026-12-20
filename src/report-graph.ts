@@ -4,7 +4,7 @@ import type { PackageInfo } from './packages.js';
 import { projectFormat, type ProjectSelection } from './project-paths.js';
 import { repositoryGraphKey } from './repository-url.js';
 import { readRegularText, safePath } from './safe-files.js';
-import { collectProjectDeclarations, type ProjectScan } from './project-declarations.js';
+import { collectProjectDeclarations, type ProjectScan, type PackageRequirement } from './project-declarations.js';
 import { lex, parseProject } from './project-syntax.js';
 
 const MAX_PROJECT_BYTES = 2 * 1024 * 1024;
@@ -39,11 +39,14 @@ function readMetadata(
 }
 
 /** Reads only the projects selected by Xcode or referenced by the selected workspace. */
-export function scanSelectedProjects(root: string, { projects, complete }: ProjectSelection): ProjectScan {
+export function scanSelectedProjects(
+    root: string,
+    { projects, complete, unsupportedReferences }: ProjectSelection
+): ProjectScan {
     const scan: ProjectScan = {
         direct: new Set(),
         declarations: [],
-        declarationsComplete: true,
+        declarationsComplete: !unsupportedReferences,
         development: new Set(),
         application: new Set(),
         complete: complete && projects.length > 0
@@ -74,6 +77,7 @@ export function scanSelectedProjects(root: string, { projects, complete }: Proje
 }
 
 interface HtmlClassification {
+    requirements?: ReadonlyMap<string, PackageRequirement[]>;
     declarationsComplete: boolean;
     development: Set<string>;
     direct: ReadonlySet<string>;
@@ -104,11 +108,22 @@ export function classifyHtmlPackages(
         const identity = sources.get(source);
         if (identity) direct.add(identity);
     }
+    const declarationsComplete = scan.declarationsComplete && direct.size === scan.direct.size;
+    const requirements = new Map<string, PackageRequirement[]>();
+    if (declarationsComplete) {
+        for (const { source, requirement } of scan.declarations) {
+            const identity = sources.get(source)!;
+            const rules = requirements.get(identity) ?? [];
+            rules.push(requirement!);
+            requirements.set(identity, rules);
+        }
+    }
     return {
+        requirements: declarationsComplete ? requirements : undefined,
         development,
         direct,
         sources,
-        declarationsComplete: scan.declarationsComplete && direct.size === scan.direct.size
+        declarationsComplete
     };
 }
 

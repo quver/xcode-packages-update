@@ -20824,11 +20824,10 @@ function isNewer(candidate, current) {
   }
   return false;
 }
-function newestTag(current, tag) {
-  const candidate = stableVersion(tag);
-  return candidate && isNewer(candidate, current) ? candidate : current;
+function newestTag(current, candidate) {
+  return isNewer(candidate, current) ? candidate : current;
 }
-function lookupVersion(repository, timeoutMs) {
+function lookupVersion(repository, timeoutMs, filter) {
   return new Promise((resolve2) => {
     const child2 = (0, import_node_child_process.spawn)("git", ["ls-remote", "--tags", "--refs", "--", repository], {
       detached: true,
@@ -20849,6 +20848,7 @@ function lookupVersion(repository, timeoutMs) {
     let refCount = 0;
     let pending = "";
     let best = [];
+    let eligible = [];
     function stop(reason) {
       if (failure) return;
       failure = reason;
@@ -20874,7 +20874,10 @@ function lookupVersion(repository, timeoutMs) {
         return;
       }
       const ref = /^[a-f0-9]+\trefs\/tags\/(.+)$/i.exec(line);
-      if (ref) best = newestTag(best, ref[1]);
+      const version3 = ref && stableVersion(ref[1]);
+      if (!version3) return;
+      best = newestTag(best, version3);
+      if (filter?.accept(version3)) eligible = newestTag(eligible, version3);
     }
     const timer = setTimeout(() => stop("Git lookup timed out"), timeoutMs);
     child2.stdout.on("data", (chunk) => {
@@ -20898,11 +20901,11 @@ function lookupVersion(repository, timeoutMs) {
       if (!failure && code === 0 && pending) processLine(pending);
       if (failure || code !== 0) resolve2({ reason: failure ?? LOOKUP_FAILED });
       else if (!best.length) resolve2({ reason: "No stable version tags" });
-      else resolve2({ version: best });
+      else resolve2({ version: best, candidate: eligible.join(".") || void 0 });
     });
   });
 }
-async function queryTags(packages) {
+async function queryTags(packages, filters) {
   const results = /* @__PURE__ */ new Map();
   const candidates = [];
   for (const [identity, { url, kind }] of packages) {
@@ -20922,7 +20925,10 @@ async function queryTags(packages) {
       if (remaining <= 0) return;
       const [identity, url] = candidates[next++];
       try {
-        results.set(identity, await lookupVersion(url, Math.min(QUERY_TIMEOUT_MS, remaining)));
+        results.set(
+          identity,
+          await lookupVersion(url, Math.min(QUERY_TIMEOUT_MS, remaining), filters?.get(identity))
+        );
       } catch {
         results.set(identity, { reason: LOOKUP_FAILED });
       }
@@ -20938,13 +20944,13 @@ async function getLatestVersions(packages) {
   }
   return latest;
 }
-async function checkPackageUpdates(packages) {
+async function checkPackageUpdates(packages, filters) {
   const eligible = /* @__PURE__ */ new Map();
   for (const [identity, pin] of packages) {
     const current = stableVersion(pin.state?.version ?? "");
     if (current) eligible.set(identity, { url: pin.url, kind: pin.kind, current });
   }
-  const results = await queryTags(eligible);
+  const results = await queryTags(eligible, filters);
   const latest = /* @__PURE__ */ new Map();
   const checks = /* @__PURE__ */ new Map();
   let newerCount = 0;
@@ -20960,7 +20966,12 @@ async function checkPackageUpdates(packages) {
       const newer = isNewer(result.version, current);
       if (newer) newerCount++;
       latest.set(identity, version3);
-      checks.set(identity, { status: newer ? "newer" : "current", current: current.join("."), latest: version3 });
+      checks.set(identity, {
+        status: newer ? "newer" : "current",
+        current: current.join("."),
+        latest: version3,
+        candidate: result.candidate
+      });
     }
   }
   const checkComplete = latest.size === packages.size;
@@ -20971,6 +20982,76 @@ async function checkPackageUpdates(packages) {
     checkComplete,
     packages: checks
   };
+}
+
+// src/requirement-preview.ts
+function previewStrategy(mode, value) {
+  if (!value || value === "lockfile") return;
+  if (mode !== "check") throw new Error("Only mode check supports previewing update_strategy changes.");
+  if (value === "minimum" || value === "patch" || value === "minor" || value === "major") return value;
+  throw new Error("update_strategy must be lockfile, minimum, patch, minor or major.");
+}
+function declaredVersion(value) {
+  return stableVersion(/^\d+\.\d+$/.test(value) ? value + ".0" : value);
+}
+function planVersion(pin, rules, strategy) {
+  if (pin.kind && pin.kind !== "remoteSourceControl") return "Skipped: Unsupported source";
+  const current = stableVersion(pin.state?.version ?? "");
+  if (!current || pin.state?.branch) return "Skipped: No stable pinned version";
+  let ceiling;
+  const changes = [];
+  for (const rule of rules) {
+    if ("value" in rule) return "Skipped: Branch or revision requirement";
+    const exact = rule.kind === "exactVersion";
+    const from = (exact ? rule.version : rule.minimum).value;
+    const minimum = declaredVersion(from);
+    if (!minimum) return "Skipped: Unstable or unsupported requirement";
+    let outside = isNewer(minimum, current);
+    if (exact) outside ||= isNewer(current, minimum);
+    if (rule.kind === "upToNextMajorVersion") outside ||= current[0] !== minimum[0];
+    if (rule.kind === "upToNextMinorVersion") outside ||= current[0] !== minimum[0] || current[1] !== minimum[1];
+    let suffix = "";
+    if (rule.kind === "versionRange") {
+      const maximum = declaredVersion(rule.maximum.value);
+      if (!maximum) return "Skipped: Unstable or unsupported requirement";
+      outside ||= !isNewer(maximum, current);
+      if (!ceiling || isNewer(ceiling, maximum)) ceiling = maximum;
+      suffix = "..<" + rule.maximum.value;
+    }
+    if (outside) return "Skipped: Pin is outside the declared requirement";
+    if (strategy === "minimum" && !isNewer(current, minimum)) continue;
+    changes.push((version3) => `${rule.kind} ${from}${suffix} \u2192 ${version3}${suffix}`);
+  }
+  const describe = (version3) => [...new Set(changes.map((change) => change(version3)))].join(", ");
+  if (strategy === "minimum") {
+    const version3 = current.join(".");
+    return changes.length ? `Provisional minimum ${version3} (${describe(version3)})` : "Unchanged: Already pinned at the declared version";
+  }
+  return {
+    accept: (tag) => isNewer(tag, current) && (strategy === "major" || tag[0] === current[0]) && (strategy !== "patch" || tag[1] === current[1]) && (!ceiling || isNewer(ceiling, tag)),
+    describe
+  };
+}
+function describeProposal(plan, result) {
+  if (result.status === "skipped") return "Skipped: " + result.reason;
+  if (!result.candidate) return "Skipped: No newer stable tag within the strategy and bounds";
+  return `Proposed ${result.candidate} (${plan.describe(result.candidate)})`;
+}
+async function checkReleases(pins, strategy, requirements) {
+  if (!strategy) return checkPackageUpdates(pins);
+  if (!requirements) return { ...await checkPackageUpdates(pins), preview: { strategy } };
+  const plans = /* @__PURE__ */ new Map();
+  const entries = /* @__PURE__ */ new Map();
+  for (const [identity, rules] of requirements) {
+    const plan = planVersion(pins.get(identity), rules, strategy);
+    if (typeof plan === "string") entries.set(identity, plan);
+    else plans.set(identity, plan);
+  }
+  const check = await checkPackageUpdates(pins, plans);
+  for (const [identity, plan] of plans) {
+    entries.set(identity, describeProposal(plan, check.packages.get(identity)));
+  }
+  return { ...check, preview: { strategy, entries } };
 }
 
 // src/report-graph.ts
@@ -21274,11 +21355,11 @@ function readMetadata(root, file, limit, budget, preserveBOM = false) {
     return void 0;
   }
 }
-function scanSelectedProjects(root, { projects, complete }) {
+function scanSelectedProjects(root, { projects, complete, unsupportedReferences }) {
   const scan = {
     direct: /* @__PURE__ */ new Set(),
     declarations: [],
-    declarationsComplete: true,
+    declarationsComplete: !unsupportedReferences,
     development: /* @__PURE__ */ new Set(),
     application: /* @__PURE__ */ new Set(),
     complete: complete && projects.length > 0
@@ -21322,11 +21403,22 @@ function classifyHtmlPackages(packages, scan, explicitDevelopment) {
     const identity = sources.get(source);
     if (identity) direct.add(identity);
   }
+  const declarationsComplete = scan.declarationsComplete && direct.size === scan.direct.size;
+  const requirements = /* @__PURE__ */ new Map();
+  if (declarationsComplete) {
+    for (const { source, requirement: requirement2 } of scan.declarations) {
+      const identity = sources.get(source);
+      const rules = requirements.get(identity) ?? [];
+      rules.push(requirement2);
+      requirements.set(identity, rules);
+    }
+  }
   return {
+    requirements: declarationsComplete ? requirements : void 0,
     development,
     direct,
     sources,
-    declarationsComplete: scan.declarationsComplete && direct.size === scan.direct.size
+    declarationsComplete
   };
 }
 function manifestSources(content) {
@@ -21518,7 +21610,8 @@ ${rows.join("\n")}
 function reportStatus(compare, { summary: summary2, check }) {
   if (summary2) return `<span>${escapeHtml(summary2)}. Updates were not checked.</span>`;
   if (check) {
-    return `<span>Checked ${check.latest.size} of ${check.packages.size} packages for newer stable tags. Project compatibility was not checked.</span>`;
+    const notice = check.preview ? "Xcode resolution was not run." : "Project compatibility was not checked.";
+    return `<span>Checked ${check.latest.size} of ${check.packages.size} packages for newer stable tags. ${notice}</span>`;
   }
   const { added, removed, updated } = compare.counts;
   return `<span>\u2728 Added: ${added}</span>
@@ -21528,9 +21621,11 @@ function reportStatus(compare, { summary: summary2, check }) {
 function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), latest, graph, options = {}) {
   const { summary: summary2, check } = options;
   const tags = check?.latest ?? latest;
+  const preview = check?.preview;
   const rows = [...compare.packages.keys()].sort().map((identity) => {
     const pin = compare.packages.get(identity);
     const status = check ? checkCell(check.packages.get(identity)) : changeBadge(pin.status);
+    const proposal = preview?.entries ? preview.entries.get(identity) ?? "Managed by the resolver" : "Incomplete project requirements";
     return [
       `<tr${rowClass(pin.status)}>`,
       `  <td>${urlCell(identity, pin.after?.url)}</td>`,
@@ -21538,6 +21633,7 @@ function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), la
       summary2 ? "" : `  <td>${latestCell(tags?.get(identity))}</td>`,
       `  <td>${typeBadge(identity, devPackages)}</td>`,
       summary2 ? "" : `  <td>${status}</td>`,
+      preview ? `  <td>${escapeHtml(proposal)}</td>` : "",
       `</tr>`
     ].join("\n");
   }).join("\n");
@@ -21569,6 +21665,7 @@ ${options.declarationsComplete === false ? "<p>Some project requirements could n
     ${summary2 ? "" : "<th>Latest available</th>"}
     <th>Type</th>
     ${summary2 ? "" : `<th>${check ? "Release check" : "Change"}</th>`}
+    ${preview ? `<th>Requirement preview (${preview.strategy})</th>` : ""}
   </tr>
 </thead>
 <tbody>
@@ -22030,10 +22127,15 @@ function* changeLines(diff) {
     }
   }
 }
-function* checkLines(check) {
+function* checkLines(check, pins) {
   for (const [identity, result] of check.packages) {
     if (result.status === "newer") {
       yield `- available: ${markdownField(identity)}: ${markdownField(result.current)} \u2192 ${markdownField(result.latest)}`;
+    }
+  }
+  if (check.preview?.entries) {
+    for (const [identity, description] of check.preview.entries) {
+      yield `- preview: ${markdownField(identity)} pinned at ${markdownField(pins.get(identity).version)} \u2014 ${markdownField(description)}`;
     }
   }
   for (const [identity, result] of check.packages) {
@@ -22063,13 +22165,21 @@ function publishSummary2(lines, changed) {
   setOutput("dependenciesChanged", String(changed));
   setOutput("summary", lines.join("\n"));
 }
-function publishCheck(check) {
+function publishCheck(check, pins) {
   const skipped = check.packages.size - check.latest.size;
   const availability = check.updatesAvailable === "unknown" ? "Update availability unknown." : `Newer stable tags found: ${check.newerCount}.`;
-  const header = `${availability} Skipped: ${skipped}. Project compatibility was not checked.`;
+  let header = `${availability} Skipped: ${skipped}.`;
+  if (check.preview) {
+    header += ` Requirement preview (${check.preview.strategy}). Xcode resolution was not run.`;
+    if (!check.preview.entries) header += " Skipped due to incomplete or ambiguous project requirements.";
+    else if (!check.preview.entries.size) header += " No direct requirements found.";
+  } else {
+    header += " Project compatibility was not checked.";
+  }
   setOutput("check_result", checkResult(check));
   setCheckOutputs(check);
-  publishSummary2(boundedSummary(checkLines(check), check.newerCount + skipped, "package checks", header), false);
+  const count = check.newerCount + skipped + (check.preview?.entries?.size ?? 0);
+  publishSummary2(boundedSummary(checkLines(check, pins), count, "package checks", header), false);
 }
 function xcodeLogger() {
   const decoder = new import_string_decoder.StringDecoder("utf8");
@@ -22127,6 +22237,7 @@ async function resolvePackages(args, scratchDirectory, validationRoot) {
 }
 async function run() {
   const mode = getInput("mode") || "update";
+  const strategy = previewStrategy(mode, getInput("update_strategy"));
   if (mode === "publish") return publish();
   if (getInput("github_token") || getInput("update_provider") || getInput("check_result")) {
     throw new Error("github_token, update_provider and check_result are only allowed in publish mode.");
@@ -22159,11 +22270,11 @@ async function run() {
   if (update) await resolvePackages(args, update.scratch.directory);
   const after = mode === "validate" ? await validateLockfile(root, selection, resolvePackages) : getPackagesWithInfo(safePath(root, packageResolved, "file"));
   const diff = update && comparePackages(update.before, after);
-  const check = mode === "check" ? await checkPackageUpdates(after) : void 0;
+  const scan = html || strategy ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages) : void 0;
+  const check = mode === "check" ? await checkReleases(after, strategy, scan?.requirements) : void 0;
   const readOnlyTitle = mode === "validate" ? "Xcode validated Package.resolved" : "Offline report from Package.resolved";
   if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
-  if (html) {
-    const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
+  if (html && scan) {
     const latest = update ? await getLatestVersions(after) : void 0;
     const directory = update && existingOwnedDirectory(update.scratch);
     const graph = directory ? buildDependencyGraph(after, scan, import_path7.default.join(directory, "checkouts")) : void 0;
@@ -22176,7 +22287,7 @@ async function run() {
   }
   update?.finishResolution();
   if (check) {
-    publishCheck(check);
+    publishCheck(check, after);
   } else if (diff) {
     info(diff.changeCount ? "Dependencies changed:" : "Dependencies up to date");
     publishSummary2(boundedSummary(changeLines(diff), diff.changeCount, "package changes"), diff.changeCount > 0);
