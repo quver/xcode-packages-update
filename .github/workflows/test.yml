@@ -337,6 +337,25 @@ jobs:
             exit 1
           fi
 
+          cp "$LOCKFILE" "$RUNNER_TEMP/resolved-before-validation"
+
+      - name: Validate the resolved packages in an isolated copy
+        id: validate
+        uses: ./
+        with:
+          mode: validate
+          project_file: ${{ matrix.project_file }}
+          workspace_file: ${{ matrix.workspace_file }}
+          scheme: ${{ matrix.scheme }}
+
+      - name: Verify validation left the resolved lockfile untouched
+        env:
+          CHANGED: ${{ steps.validate.outputs.dependenciesChanged }}
+          LOCKFILE: ${{ matrix.lockfile }}
+        run: |
+          test "$CHANGED" = false
+          cmp "$LOCKFILE" "$RUNNER_TEMP/resolved-before-validation"
+
   lint:
     runs-on: ubuntu-latest
     steps:

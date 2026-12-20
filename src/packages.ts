@@ -16,7 +16,7 @@ interface ResolvedState {
     revision?: string;
 }
 
-const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
+export const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const MAX_PINS = 10_000;
 const MAX_PIN_FIELD_LENGTH = 8_192;
 const INVALID_LOCKFILE = 'Package.resolved has an unsupported or invalid format.';

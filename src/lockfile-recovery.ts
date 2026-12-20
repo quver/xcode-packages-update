@@ -32,11 +32,15 @@ function snapshotFile(directory: string): string {
     return path.join(directory, 'Package.resolved');
 }
 
+export function createScratchDirectory(root: string, base: string): OwnedDirectory {
+    return createSavedDirectory(SCRATCH, root, base);
+}
+
 export function prepareLockfile(root: string, lockfile: string, scratchBase: string, runnerTemp?: string) {
     // Validate the baseline before moving it. Invalid pins must never count as an empty baseline.
     const original = statIfPresent(lockfile);
     const before = original ? getPackagesWithInfo(lockfile) : new Map<string, PackageInfo>();
-    const scratch = createSavedDirectory(SCRATCH, root, scratchBase || '.spm-tmp');
+    const scratch = createScratchDirectory(root, scratchBase || '.spm-tmp');
 
     const snapshot = original
         ? createSavedDirectory(SNAPSHOT, runnerTemp || os.tmpdir(), 'xcode-packages-snapshot')

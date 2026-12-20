@@ -100,12 +100,12 @@ ${rows.join('\n')}
 
 interface HtmlReportOptions {
     declarationsComplete?: boolean;
-    offline?: boolean;
+    summary?: string;
     check?: UpdateCheck;
 }
 
-function reportStatus(compare: CompareResult, { offline, check }: HtmlReportOptions): string {
-    if (offline) return '<span>Offline report from Package.resolved. Updates were not checked.</span>';
+function reportStatus(compare: CompareResult, { summary, check }: HtmlReportOptions): string {
+    if (summary) return `<span>${escapeHtml(summary)}. Updates were not checked.</span>`;
     if (check) {
         return `<span>Checked ${check.latest.size} of ${check.packages.size} packages for newer stable tags. Project compatibility was not checked.</span>`;
     }
@@ -122,7 +122,7 @@ export function generateHtmlReport(
     graph?: DependencyGraph,
     options: HtmlReportOptions = {}
 ): string {
-    const { offline, check } = options;
+    const { summary, check } = options;
     const tags = check?.latest ?? latest;
     const rows = [...compare.packages.keys()]
         .sort()
@@ -134,9 +134,9 @@ export function generateHtmlReport(
                 `<tr${rowClass(pin.status)}>`,
                 `  <td>${urlCell(identity, pin.after?.url)}</td>`,
                 `  <td><code>${versionCell(pin)}</code></td>`,
-                offline ? '' : `  <td>${latestCell(tags?.get(identity))}</td>`,
+                summary ? '' : `  <td>${latestCell(tags?.get(identity))}</td>`,
                 `  <td>${typeBadge(identity, devPackages)}</td>`,
-                offline ? '' : `  <td>${status}</td>`,
+                summary ? '' : `  <td>${status}</td>`,
                 `</tr>`
             ].join('\n');
         })
@@ -169,9 +169,9 @@ ${options.declarationsComplete === false ? '<p>Some project requirements could n
   <tr>
     <th>Package</th>
     <th>Version</th>
-    ${offline ? '' : '<th>Latest available</th>'}
+    ${summary ? '' : '<th>Latest available</th>'}
     <th>Type</th>
-    ${offline ? '' : `<th>${check ? 'Release check' : 'Change'}</th>`}
+    ${summary ? '' : `<th>${check ? 'Release check' : 'Change'}</th>`}
   </tr>
 </thead>
 <tbody>

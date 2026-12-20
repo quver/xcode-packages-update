@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PackageInfo } from './packages.js';
-import type { ProjectSelection } from './project-paths.js';
+import { projectFormat, type ProjectSelection } from './project-paths.js';
 import { repositoryGraphKey } from './repository-url.js';
-import { readRegularText, safePath, statIfPresent } from './safe-files.js';
+import { readRegularText, safePath } from './safe-files.js';
 import { collectProjectDeclarations, type ProjectScan } from './project-declarations.js';
 import { lex, parseProject } from './project-syntax.js';
 
@@ -58,10 +58,7 @@ export function scanSelectedProjects(root: string, { projects, complete }: Proje
         }
         try {
             const directory = safePath(root, project, 'directory');
-            const pbx = statIfPresent(path.join(directory, 'project.pbxproj'));
-            const json = statIfPresent(path.join(directory, 'project.xcproj'));
-            if (pbx && json) throw new Error('Ambiguous project format');
-            const format = json ? 'xcproj' : 'pbxproj';
+            const format = projectFormat(directory);
             const file = path.join(directory, 'project.' + format);
             // Keep the byte-order mark in the text so declaration spans index the original source.
             const content = readMetadata(root, file, MAX_PROJECT_BYTES, budget, true);
