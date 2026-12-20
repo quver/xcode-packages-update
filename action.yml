@@ -38,7 +38,7 @@ inputs:
 
 outputs:
   dependenciesChanged:
-    description: 'true if any package was added, removed or changed version, branch, revision or repository'
+    description: 'true if any package was added, removed or changed version, branch, revision, repository or source kind'
   summary:
     description: 'Human-readable list of added, removed and updated packages'
   html_report_path:

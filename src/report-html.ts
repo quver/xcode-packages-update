@@ -1,4 +1,4 @@
-import type { CompareResult, PackageInfo } from './packages.js';
+import type { ComparedPin, CompareResult, PackageInfo } from './packages.js';
 import type { DependencyGraph } from './report-graph.js';
 import { parseRepositoryUrl, redactRepositoryUrl } from './repository-url.js';
 
@@ -29,53 +29,36 @@ const HTML_STYLES = `body { font-family: -apple-system, BlinkMacSystemFont, "Seg
   .graph .node { background: #f5f5f7; border-radius: 0.3rem; padding: 0.2rem 0.5rem; overflow-wrap: anywhere; }
   .graph .direct { background: #e3f2fd; color: #1565c0; }`;
 
-type ChangeKind = 'added' | 'removed' | 'updated';
-
-/** Builds an identity → change-kind lookup once, replacing repeated Array.includes scans per row. */
-function classifyChanges(compare: CompareResult): Map<string, ChangeKind> {
-    const kinds = new Map<string, ChangeKind>();
-    for (const identity of compare.added) kinds.set(identity, 'added');
-    for (const identity of compare.removed) kinds.set(identity, 'removed');
-    for (const identity of compare.updated) kinds.set(identity, 'updated');
-    return kinds;
-}
-
 function typeBadge(identity: string, devPackages: Set<string>): string {
     return devPackages.has(identity)
         ? '<span class="badge badge-dev">🛠 Development</span>'
         : '<span class="badge badge-app">📦 App</span>';
 }
 
-function changeBadge(kind: ChangeKind | undefined): string {
-    switch (kind) {
+function changeBadge(status: ComparedPin['status']): string {
+    switch (status) {
         case 'added':
             return '<span class="badge badge-added">✨ added</span>';
         case 'removed':
             return '<span class="badge badge-removed">🗑 removed</span>';
         case 'updated':
             return '<span class="badge badge-updated">⬆ updated</span>';
-        default:
+        case 'unchanged':
             return '';
     }
 }
 
-function rowClass(kind: ChangeKind | undefined): string {
-    return kind ? ` class="${kind}"` : '';
+function rowClass(status: ComparedPin['status']): string {
+    return status === 'unchanged' ? '' : ` class="${status}"`;
 }
 
-function versionCell(
-    identity: string,
-    beforeInfo: Map<string, PackageInfo>,
-    afterInfo: Map<string, PackageInfo>,
-    kind: ChangeKind | undefined
-): string {
-    const beforeVersion = beforeInfo.get(identity)?.version ?? '';
-    const afterVersion = afterInfo.get(identity)?.version ?? '';
-
-    if (kind === 'updated' && beforeVersion && afterVersion && beforeVersion !== afterVersion) {
-        return `${escapeHtml(beforeVersion)}<span class="version-arrow">→</span>${escapeHtml(afterVersion)}`;
+function versionCell(pin: ComparedPin): string {
+    if (pin.status === 'updated' && pin.before.version !== pin.after.version) {
+        const before = escapeHtml(pin.before.version || '—');
+        const after = escapeHtml(pin.after.version || '—');
+        return `${before}<span class="version-arrow">→</span>${after}`;
     }
-    return escapeHtml(afterVersion || beforeVersion);
+    return escapeHtml((pin.after ?? pin.before).version);
 }
 
 function latestCell(identity: string, latest: Map<string, string>): string {
@@ -89,7 +72,7 @@ function urlCell(identity: string, currentUrl: string | undefined): string {
     return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(identity)}</a>`;
 }
 
-function renderGraph(graph: DependencyGraph, packages: Map<string, PackageInfo>): string {
+function renderGraph(graph: DependencyGraph, packages: ReadonlyMap<string, PackageInfo>): string {
     function node(identity: string): string {
         const direct = graph.direct.has(identity);
         const version = packages.get(identity)?.version;
@@ -111,39 +94,33 @@ ${rows.join('\n')}
 }
 
 export function generateHtmlReport(
-    beforeInfo: Map<string, PackageInfo>,
-    afterInfo: Map<string, PackageInfo>,
     compare: CompareResult,
     devPackages: Set<string> = new Set(),
     latest: Map<string, string> = new Map(),
     graph?: DependencyGraph
 ): string {
-    const allIdentities = [...new Set([...beforeInfo.keys(), ...afterInfo.keys()])].sort();
-    const changes = classifyChanges(compare);
-
-    const rows = allIdentities
+    const rows = [...compare.packages.keys()]
+        .sort()
         .map((identity) => {
-            const kind = changes.get(identity);
+            const pin = compare.packages.get(identity)!;
 
             return [
-                `<tr${rowClass(kind)}>`,
-                `  <td>${urlCell(identity, afterInfo.get(identity)?.url)}</td>`,
-                `  <td><code>${versionCell(identity, beforeInfo, afterInfo, kind)}</code></td>`,
+                `<tr${rowClass(pin.status)}>`,
+                `  <td>${urlCell(identity, pin.after?.url)}</td>`,
+                `  <td><code>${versionCell(pin)}</code></td>`,
                 `  <td>${latestCell(identity, latest)}</td>`,
                 `  <td>${typeBadge(identity, devPackages)}</td>`,
-                `  <td>${changeBadge(kind)}</td>`,
+                `  <td>${changeBadge(pin.status)}</td>`,
                 `</tr>`
             ].join('\n');
         })
         .join('\n');
 
-    const total = allIdentities.length;
-    const added = compare.added.length;
-    const removed = compare.removed.length;
-    const updated = compare.updated.length;
+    const total = compare.packages.size;
+    const { added, removed, updated } = compare.counts;
     const generated = new Date().toUTCString();
 
-    const graphSection = graph ? renderGraph(graph, afterInfo) : '';
+    const graphSection = graph ? renderGraph(graph, compare.current) : '';
 
     return `<!DOCTYPE html>
 <html lang="en">

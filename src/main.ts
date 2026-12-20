@@ -4,7 +4,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { StringDecoder } from 'string_decoder';
-import { comparePackages, getPackagesWithInfo, type CompareResult, type PackageInfo } from './packages.js';
+import {
+    comparePackages,
+    getPackagesWithInfo,
+    type ComparedPin,
+    type CompareResult,
+    type PackageInfo
+} from './packages.js';
 import { selectXcodeContainer } from './project-paths.js';
 import { getLatestVersions } from './report-git.js';
 import { buildDependencyGraph, detectDevPackages, scanSelectedProjects } from './report-graph.js';
@@ -88,26 +94,35 @@ function markdownField(value: string): string {
     return `${fence} ${text} ${fence}`;
 }
 
-function summarizeChanges(
-    before: Map<string, PackageInfo>,
-    after: Map<string, PackageInfo>,
-    diff: CompareResult
-): string[] {
+function summaryVersion(pin: ComparedPin): string {
+    const version = markdownField((pin.after ?? pin.before).version);
+    if (pin.status !== 'updated') return version;
+    const transition = `${markdownField(pin.before.version)} → ${version}`;
+    if (pin.before.version !== pin.after.version) return transition;
+    const fields = pin.reasons.map((field) => (field === 'kind' ? 'source kind' : field));
+    return `${transition} (${fields.join(' and ')} changed)`;
+}
+
+function summarizeChanges(diff: CompareResult): string[] {
     const lines: string[] = [];
-    const total = diff.removed.length + diff.added.length + diff.updated.length;
+    const limit = 64 * 1024;
+    const notice = () => `- … ${diff.changeCount - lines.length} more package changes`;
     let bytes = 0;
-    for (const kind of ['removed', 'added', 'updated'] as const) {
-        for (const identity of diff[kind]) {
-            const current = (kind === 'removed' ? before : after).get(identity)!.version;
-            let version = markdownField(current);
-            if (kind === 'updated') {
-                const previous = before.get(identity)!.version;
-                version = `${markdownField(previous)} → ${version}${previous === current ? ' (repository or revision changed)' : ''}`;
+    for (const status of ['removed', 'added', 'updated'] as const) {
+        if (!diff.counts[status]) continue;
+        const prefix = `- ${status}: ${status === 'added' ? '  ' : ''}`;
+        for (const [identity, pin] of diff.packages) {
+            if (pin.status !== status) continue;
+            const line = `${prefix}${markdownField(identity)}: ${summaryVersion(pin)}`;
+            const length = Buffer.byteLength(line);
+            if (bytes + length > limit) {
+                // Include the omission notice in the byte budget, dropping whole lines if necessary.
+                while (bytes + Buffer.byteLength(notice()) > limit) bytes -= Buffer.byteLength(lines.pop()!) + 1;
+                lines.push(notice());
+                return lines;
             }
-            const line = `- ${kind}: ${kind === 'added' ? '  ' : ''}${markdownField(identity)}: ${version}`;
-            bytes += Buffer.byteLength(line) + 1;
-            if (bytes > 64 * 1024) return [...lines, `- … ${total - lines.length} more package changes`];
             lines.push(line);
+            bytes += length + 1;
         }
     }
     return lines;
@@ -207,19 +222,15 @@ export async function run(): Promise<void> {
         const latest = await getLatestVersions(after);
         const directory = existingOwnedDirectory(scratch);
         const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;
-        publishReport(
-            html,
-            'html_report_path',
-            generateHtmlReport(before, after, diff, htmlDevPackages, latest, graph)
-        );
+        publishReport(html, 'html_report_path', generateHtmlReport(diff, htmlDevPackages, latest, graph));
     }
 
     removeOwnedDirectory(scratch);
     if (backup) removeOwnedDirectory(backup);
 
-    const lines = summarizeChanges(before, after, diff);
-    core.info(lines.length ? 'Dependencies changed:' : 'Dependencies up to date');
+    const lines = summarizeChanges(diff);
+    core.info(diff.changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
     for (const line of lines) core.info(`[dependencies] ${logText(line)}`);
-    core.setOutput('dependenciesChanged', lines.length ? 'true' : 'false');
+    core.setOutput('dependenciesChanged', diff.changeCount ? 'true' : 'false');
     core.setOutput('summary', lines.join('\n'));
 }

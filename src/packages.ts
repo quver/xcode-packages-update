@@ -94,10 +94,18 @@ export function getPackagesWithInfo(filePath: string): Map<string, PackageInfo> 
     return packages;
 }
 
+type PinField = 'kind' | 'version' | 'branch' | 'revision' | 'repository';
+
+export type ComparedPin =
+    | { status: 'removed'; before: PackageInfo; after?: never }
+    | { status: 'added'; before?: never; after: PackageInfo }
+    | { status: 'updated' | 'unchanged'; before: PackageInfo; after: PackageInfo; reasons: PinField[] };
+
 export interface CompareResult {
-    removed: string[];
-    added: string[];
-    updated: string[];
+    packages: ReadonlyMap<string, ComparedPin>;
+    current: ReadonlyMap<string, PackageInfo>;
+    counts: { removed: number; added: number; updated: number };
+    changeCount: number;
 }
 
 function sameRepository(before: string, after: string): boolean {
@@ -109,29 +117,45 @@ function sameRepository(before: string, after: string): boolean {
     return url?.hostname.toLowerCase() === 'github.com' && !url.port && /^\/[\w.-]+\/[\w.-]+$/.test(url.pathname);
 }
 
-function samePin(before: PackageInfo, after: PackageInfo): boolean {
-    return (
-        before.kind === after.kind &&
-        (before.state?.version ?? before.version) === (after.state?.version ?? after.version) &&
-        before.state?.branch === after.state?.branch &&
-        before.state?.revision === after.state?.revision &&
-        sameRepository(before.url, after.url)
-    );
+function releaseVersion(pin: PackageInfo): string {
+    // Parsed pins can display a branch or revision in place of a release version.
+    return pin.state ? (pin.state.version ?? '') : pin.version;
+}
+
+function changedFields(before: PackageInfo, after: PackageInfo): PinField[] {
+    const fields: PinField[] = [];
+    if (before.kind !== after.kind) fields.push('kind');
+    if (releaseVersion(before) !== releaseVersion(after)) fields.push('version');
+    if (before.state?.branch !== after.state?.branch) fields.push('branch');
+    if (before.state?.revision !== after.state?.revision) fields.push('revision');
+    if (!sameRepository(before.url, after.url)) fields.push('repository');
+    return fields;
 }
 
 export function comparePackages(
     before: ReadonlyMap<string, PackageInfo>,
     after: ReadonlyMap<string, PackageInfo>
 ): CompareResult {
-    const removed = [...before.keys()].filter((k) => !after.has(k));
-    const added: string[] = [];
-    const updated: string[] = [];
+    const packages = new Map<string, ComparedPin>();
+    const counts = { removed: 0, added: 0, updated: 0 };
+    for (const [identity, previous] of before) {
+        if (after.has(identity)) continue;
+        packages.set(identity, { status: 'removed', before: previous });
+        counts.removed++;
+    }
     for (const [identity, current] of after) {
         const previous = before.get(identity);
-        if (previous === undefined) added.push(identity);
-        else if (!samePin(previous, current)) updated.push(identity);
+        if (!previous) {
+            packages.set(identity, { status: 'added', after: current });
+            counts.added++;
+            continue;
+        }
+        const reasons = changedFields(previous, current);
+        const status = reasons.length ? 'updated' : 'unchanged';
+        packages.set(identity, { status, before: previous, after: current, reasons });
+        if (status === 'updated') counts.updated++;
     }
-    return { removed, added, updated };
+    return { packages, current: after, counts, changeCount: counts.removed + counts.added + counts.updated };
 }
 
 function identityFromLegacyUrl(url: string): string | undefined {
