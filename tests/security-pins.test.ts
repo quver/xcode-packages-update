@@ -2,12 +2,16 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { comparePackages, getPackagesWithInfo } from '../src/packages.js';
+import { comparePackages, getPackagesWithInfo, type PackageInfo } from '../src/packages.js';
 import { generateSbom } from '../src/report-sbom.js';
 
 const revision = '0123456789abcdef0123456789abcdef01234567';
 const otherRevision = '0123456abcdef0123456789abcdef0123456789a';
 const location = 'https://example.org/team/project.git';
+
+function compareProject(before: Map<string, PackageInfo>, after: Map<string, PackageInfo>) {
+    return comparePackages(before, after).packages.get('project');
+}
 
 describe('lockfile reporting checks', () => {
     let tempDir: string;
@@ -22,7 +26,7 @@ describe('lockfile reporting checks', () => {
         fs.rmSync(tempDir, { recursive: true, force: true });
     });
 
-    function parsePins(state: { version?: string; branch?: string; revision: string }, url = location) {
+    function parsePins(state: { version?: string; branch?: string; revision?: string }, url = location) {
         fs.writeFileSync(
             file,
             JSON.stringify({
@@ -38,11 +42,15 @@ describe('lockfile reporting checks', () => {
         const state = { version: '1.0.0', revision };
         const before = parsePins(state);
 
-        expect(comparePackages(before, parsePins(state))).toEqual({ added: [], removed: [], updated: [] });
-        expect(comparePackages(before, parsePins({ ...state, revision: otherRevision })).updated).toEqual(['project']);
-        expect(comparePackages(before, parsePins(state, 'https://example.net/team/project.git')).updated).toEqual([
-            'project'
-        ]);
+        expect(compareProject(before, parsePins(state))).toMatchObject({ status: 'unchanged', reasons: [] });
+        expect(compareProject(before, parsePins({ ...state, revision: otherRevision }))).toMatchObject({
+            status: 'updated',
+            reasons: ['revision']
+        });
+        expect(compareProject(before, parsePins(state, 'https://example.net/team/project.git'))).toMatchObject({
+            status: 'updated',
+            reasons: ['repository']
+        });
     });
 
     test('ignores a GitHub .git suffix but detects a changed endpoint or revision', () => {
@@ -50,20 +58,23 @@ describe('lockfile reporting checks', () => {
         const github = 'https://github.com/team/project';
         const before = parsePins(state, `${github}.git`);
 
-        expect(comparePackages(before, parsePins(state, github)).updated).toEqual([]);
-        expect(comparePackages(parsePins(state, github), before).updated).toEqual([]);
-        expect(comparePackages(before, parsePins({ ...state, revision: otherRevision }, github)).updated).toEqual([
-            'project'
-        ]);
-        expect(comparePackages(before, parsePins(state, 'https://github.com/elsewhere/project.git')).updated).toEqual([
-            'project'
-        ]);
-        expect(comparePackages(parsePins(state, github + '?'), parsePins(state, github + '?.git')).updated).toEqual([
-            'project'
-        ]);
+        expect(compareProject(before, parsePins(state, github))?.status).toBe('unchanged');
+        expect(compareProject(parsePins(state, github), before)?.status).toBe('unchanged');
+        expect(compareProject(before, parsePins({ ...state, revision: otherRevision }, github))).toMatchObject({
+            status: 'updated',
+            reasons: ['revision']
+        });
+        expect(compareProject(before, parsePins(state, 'https://github.com/elsewhere/project.git'))).toMatchObject({
+            status: 'updated',
+            reasons: ['repository']
+        });
+        expect(compareProject(parsePins(state, github + '?'), parsePins(state, github + '?.git'))).toMatchObject({
+            status: 'updated',
+            reasons: ['repository']
+        });
         expect(
-            comparePackages(parsePins(state, location), parsePins(state, location.replace(/\.git$/, ''))).updated
-        ).toEqual(['project']);
+            compareProject(parsePins(state, location), parsePins(state, location.replace(/\.git$/, '')))
+        ).toMatchObject({ status: 'updated', reasons: ['repository'] });
     });
 
     test('uses the full branch revision for comparison and separate provenance in the SBOM', () => {
@@ -71,7 +82,7 @@ describe('lockfile reporting checks', () => {
         const after = parsePins({ branch: 'release/1.0', revision: otherRevision });
 
         expect(before.get('project')?.version).toBe(after.get('project')?.version);
-        expect(comparePackages(before, after).updated).toEqual(['project']);
+        expect(compareProject(before, after)).toMatchObject({ status: 'updated', reasons: ['revision'] });
 
         const { components } = JSON.parse(generateSbom(after));
         expect(components[0].version).toBeUndefined();
@@ -136,13 +147,33 @@ describe('lockfile reporting checks', () => {
         };
         const before = read({ ...pin, kind: 'remoteSourceControl' });
         expect(before.get('project')?.version).toBe('main+0123456');
-        expect(comparePackages(before, read({ ...pin, kind: 'localSourceControl' })).updated).toEqual(['project']);
+        expect(compareProject(before, read({ ...pin, kind: 'localSourceControl' }))).toMatchObject({
+            status: 'updated',
+            reasons: ['kind']
+        });
         expect(
-            comparePackages(
+            compareProject(
                 before,
                 read({ ...pin, kind: 'remoteSourceControl', state: { ...pin.state, branch: 'next' } })
-            ).updated
-        ).toEqual(['project']);
+            )
+        ).toMatchObject({ status: 'updated', reasons: ['branch'] });
+    });
+
+    test.each([{}, { branch: 'main', revision }])(
+        'treats a missing release version like an empty version (%j)',
+        (state) => {
+            const before = parsePins(state);
+            const after = parsePins({ ...state, version: '' });
+            expect(compareProject(before, after)).toMatchObject({ status: 'unchanged', reasons: [] });
+        }
+    );
+
+    test('recognizes an explicit release version even when it matches the displayed branch label', () => {
+        const state = { branch: '1.0.0', revision };
+        const before = parsePins(state);
+        const after = parsePins({ ...state, version: '1.0.0+0123456' });
+        expect(before.get('project')?.version).toBe(after.get('project')?.version);
+        expect(compareProject(before, after)).toMatchObject({ status: 'updated', reasons: ['version'] });
     });
 
     test('rejects excessive pin counts and field lengths', () => {

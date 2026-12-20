@@ -20576,19 +20576,39 @@ function sameRepository(before, after) {
   const url = parseRepositoryUrl(plain);
   return url?.hostname.toLowerCase() === "github.com" && !url.port && /^\/[\w.-]+\/[\w.-]+$/.test(url.pathname);
 }
-function samePin(before, after) {
-  return before.kind === after.kind && (before.state?.version ?? before.version) === (after.state?.version ?? after.version) && before.state?.branch === after.state?.branch && before.state?.revision === after.state?.revision && sameRepository(before.url, after.url);
+function releaseVersion(pin) {
+  return pin.state ? pin.state.version ?? "" : pin.version;
+}
+function changedFields(before, after) {
+  const fields = [];
+  if (before.kind !== after.kind) fields.push("kind");
+  if (releaseVersion(before) !== releaseVersion(after)) fields.push("version");
+  if (before.state?.branch !== after.state?.branch) fields.push("branch");
+  if (before.state?.revision !== after.state?.revision) fields.push("revision");
+  if (!sameRepository(before.url, after.url)) fields.push("repository");
+  return fields;
 }
 function comparePackages(before, after) {
-  const removed = [...before.keys()].filter((k) => !after.has(k));
-  const added = [];
-  const updated = [];
+  const packages = /* @__PURE__ */ new Map();
+  const counts = { removed: 0, added: 0, updated: 0 };
+  for (const [identity, previous] of before) {
+    if (after.has(identity)) continue;
+    packages.set(identity, { status: "removed", before: previous });
+    counts.removed++;
+  }
   for (const [identity, current] of after) {
     const previous = before.get(identity);
-    if (previous === void 0) added.push(identity);
-    else if (!samePin(previous, current)) updated.push(identity);
+    if (!previous) {
+      packages.set(identity, { status: "added", after: current });
+      counts.added++;
+      continue;
+    }
+    const reasons = changedFields(previous, current);
+    const status = reasons.length ? "updated" : "unchanged";
+    packages.set(identity, { status, before: previous, after: current, reasons });
+    if (status === "updated") counts.updated++;
   }
-  return { removed, added, updated };
+  return { packages, current: after, counts, changeCount: counts.removed + counts.added + counts.updated };
 }
 function identityFromLegacyUrl(url) {
   const repositoryPath = parseRepositoryUrl(url)?.pathname ?? (import_path2.default.isAbsolute(url) ? url : void 0);
@@ -21143,38 +21163,31 @@ var HTML_STYLES = `body { font-family: -apple-system, BlinkMacSystemFont, "Segoe
   .graph li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
   .graph .node { background: #f5f5f7; border-radius: 0.3rem; padding: 0.2rem 0.5rem; overflow-wrap: anywhere; }
   .graph .direct { background: #e3f2fd; color: #1565c0; }`;
-function classifyChanges(compare) {
-  const kinds = /* @__PURE__ */ new Map();
-  for (const identity of compare.added) kinds.set(identity, "added");
-  for (const identity of compare.removed) kinds.set(identity, "removed");
-  for (const identity of compare.updated) kinds.set(identity, "updated");
-  return kinds;
-}
 function typeBadge(identity, devPackages) {
   return devPackages.has(identity) ? '<span class="badge badge-dev">\u{1F6E0} Development</span>' : '<span class="badge badge-app">\u{1F4E6} App</span>';
 }
-function changeBadge(kind) {
-  switch (kind) {
+function changeBadge(status) {
+  switch (status) {
     case "added":
       return '<span class="badge badge-added">\u2728 added</span>';
     case "removed":
       return '<span class="badge badge-removed">\u{1F5D1} removed</span>';
     case "updated":
       return '<span class="badge badge-updated">\u2B06 updated</span>';
-    default:
+    case "unchanged":
       return "";
   }
 }
-function rowClass(kind) {
-  return kind ? ` class="${kind}"` : "";
+function rowClass(status) {
+  return status === "unchanged" ? "" : ` class="${status}"`;
 }
-function versionCell(identity, beforeInfo, afterInfo, kind) {
-  const beforeVersion = beforeInfo.get(identity)?.version ?? "";
-  const afterVersion = afterInfo.get(identity)?.version ?? "";
-  if (kind === "updated" && beforeVersion && afterVersion && beforeVersion !== afterVersion) {
-    return `${escapeHtml(beforeVersion)}<span class="version-arrow">\u2192</span>${escapeHtml(afterVersion)}`;
+function versionCell(pin) {
+  if (pin.status === "updated" && pin.before.version !== pin.after.version) {
+    const before = escapeHtml(pin.before.version || "\u2014");
+    const after = escapeHtml(pin.after.version || "\u2014");
+    return `${before}<span class="version-arrow">\u2192</span>${after}`;
   }
-  return escapeHtml(afterVersion || beforeVersion);
+  return escapeHtml((pin.after ?? pin.before).version);
 }
 function latestCell(identity, latest) {
   const version2 = latest.get(identity);
@@ -21203,27 +21216,23 @@ function renderGraph(graph, packages) {
 ${rows.join("\n")}
 </ul>`;
 }
-function generateHtmlReport(beforeInfo, afterInfo, compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), graph) {
-  const allIdentities = [.../* @__PURE__ */ new Set([...beforeInfo.keys(), ...afterInfo.keys()])].sort();
-  const changes = classifyChanges(compare);
-  const rows = allIdentities.map((identity) => {
-    const kind = changes.get(identity);
+function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), graph) {
+  const rows = [...compare.packages.keys()].sort().map((identity) => {
+    const pin = compare.packages.get(identity);
     return [
-      `<tr${rowClass(kind)}>`,
-      `  <td>${urlCell(identity, afterInfo.get(identity)?.url)}</td>`,
-      `  <td><code>${versionCell(identity, beforeInfo, afterInfo, kind)}</code></td>`,
+      `<tr${rowClass(pin.status)}>`,
+      `  <td>${urlCell(identity, pin.after?.url)}</td>`,
+      `  <td><code>${versionCell(pin)}</code></td>`,
       `  <td>${latestCell(identity, latest)}</td>`,
       `  <td>${typeBadge(identity, devPackages)}</td>`,
-      `  <td>${changeBadge(kind)}</td>`,
+      `  <td>${changeBadge(pin.status)}</td>`,
       `</tr>`
     ].join("\n");
   }).join("\n");
-  const total = allIdentities.length;
-  const added = compare.added.length;
-  const removed = compare.removed.length;
-  const updated = compare.updated.length;
+  const total = compare.packages.size;
+  const { added, removed, updated } = compare.counts;
   const generated = (/* @__PURE__ */ new Date()).toUTCString();
-  const graphSection = graph ? renderGraph(graph, afterInfo) : "";
+  const graphSection = graph ? renderGraph(graph, compare.current) : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -21410,22 +21419,33 @@ function markdownField(value) {
   const fence = "`".repeat(length);
   return `${fence} ${text} ${fence}`;
 }
-function summarizeChanges(before, after, diff) {
+function summaryVersion(pin) {
+  const version2 = markdownField((pin.after ?? pin.before).version);
+  if (pin.status !== "updated") return version2;
+  const transition = `${markdownField(pin.before.version)} \u2192 ${version2}`;
+  if (pin.before.version !== pin.after.version) return transition;
+  const fields = pin.reasons.map((field) => field === "kind" ? "source kind" : field);
+  return `${transition} (${fields.join(" and ")} changed)`;
+}
+function summarizeChanges(diff) {
   const lines = [];
-  const total = diff.removed.length + diff.added.length + diff.updated.length;
+  const limit = 64 * 1024;
+  const notice = () => `- \u2026 ${diff.changeCount - lines.length} more package changes`;
   let bytes = 0;
-  for (const kind of ["removed", "added", "updated"]) {
-    for (const identity of diff[kind]) {
-      const current = (kind === "removed" ? before : after).get(identity).version;
-      let version2 = markdownField(current);
-      if (kind === "updated") {
-        const previous = before.get(identity).version;
-        version2 = `${markdownField(previous)} \u2192 ${version2}${previous === current ? " (repository or revision changed)" : ""}`;
+  for (const status of ["removed", "added", "updated"]) {
+    if (!diff.counts[status]) continue;
+    const prefix = `- ${status}: ${status === "added" ? "  " : ""}`;
+    for (const [identity, pin] of diff.packages) {
+      if (pin.status !== status) continue;
+      const line = `${prefix}${markdownField(identity)}: ${summaryVersion(pin)}`;
+      const length = Buffer.byteLength(line);
+      if (bytes + length > limit) {
+        while (bytes + Buffer.byteLength(notice()) > limit) bytes -= Buffer.byteLength(lines.pop()) + 1;
+        lines.push(notice());
+        return lines;
       }
-      const line = `- ${kind}: ${kind === "added" ? "  " : ""}${markdownField(identity)}: ${version2}`;
-      bytes += Buffer.byteLength(line) + 1;
-      if (bytes > 64 * 1024) return [...lines, `- \u2026 ${total - lines.length} more package changes`];
       lines.push(line);
+      bytes += length + 1;
     }
   }
   return lines;
@@ -21515,18 +21535,14 @@ async function run() {
     const latest = await getLatestVersions(after);
     const directory = existingOwnedDirectory(scratch);
     const graph = directory ? buildDependencyGraph(after, scan, import_path5.default.join(directory, "checkouts")) : void 0;
-    publishReport(
-      html,
-      "html_report_path",
-      generateHtmlReport(before, after, diff, htmlDevPackages, latest, graph)
-    );
+    publishReport(html, "html_report_path", generateHtmlReport(diff, htmlDevPackages, latest, graph));
   }
   removeOwnedDirectory(scratch);
   if (backup) removeOwnedDirectory(backup);
-  const lines = summarizeChanges(before, after, diff);
-  info(lines.length ? "Dependencies changed:" : "Dependencies up to date");
+  const lines = summarizeChanges(diff);
+  info(diff.changeCount ? "Dependencies changed:" : "Dependencies up to date");
   for (const line of lines) info(`[dependencies] ${logText(line)}`);
-  setOutput("dependenciesChanged", lines.length ? "true" : "false");
+  setOutput("dependenciesChanged", diff.changeCount ? "true" : "false");
   setOutput("summary", lines.join("\n"));
 }
 

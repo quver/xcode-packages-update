@@ -144,11 +144,62 @@ describe('dependency resolution', () => {
         expect(fs.readdirSync(runner)).toEqual([]);
     });
 
+    test.each([
+        { before: '1.0.0', after: '', summary: '` 1.0.0 ` → —' },
+        { before: '', after: '1.0.0', summary: '— → ` 1.0.0 `' }
+    ])('shows a missing version in Markdown and HTML for $summary', async ({ before, after, summary }) => {
+        write(lockfile, resolved(before, ''));
+        mockExec.mockImplementationOnce(async () => write(lockfile, resolved(after, '')));
+        inputs.set('html_report_path', 'report.html');
+        await run();
+
+        expect(outputs.get('summary')).toBe(`- updated: \` example \`: ${summary}`);
+        const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+        expect(html).toContain(`<code>${before || '—'}<span class="version-arrow">→</span>${after || '—'}</code>`);
+    });
+
     test('reports a new revision at the same displayed version', async () => {
         mockExec.mockImplementation(async () => write(lockfile, resolved('1.0.0', 'b'.repeat(40))));
         await run();
         expect(outputs.get('dependenciesChanged')).toBe('true');
-        expect(outputs.get('summary')).toContain('repository or revision changed');
+        expect(outputs.get('summary')).toBe('- updated: ` example `: ` 1.0.0 ` → ` 1.0.0 ` (revision changed)');
+    });
+
+    test('keeps Markdown and HTML in sync when pin labels stay the same', async () => {
+        const pin = {
+            kind: 'remoteSourceControl',
+            location: 'https://github.com/team/project.git',
+            state: { branch: 'main', revision: '0123456' + 'a'.repeat(33) }
+        };
+        const before = ['source', 'equivalent', 'commit', 'both'].map((identity) => ({ ...pin, identity }));
+        const after = [
+            { ...before[0], kind: 'localSourceControl' },
+            { ...before[1], location: 'https://github.com/team/project' },
+            { ...before[2], state: { ...pin.state, revision: '0123456' + 'b'.repeat(33) } },
+            { ...before[3], kind: 'registry', location: 'https://example.test/team/project.git' }
+        ];
+        write(lockfile, JSON.stringify({ version: 3, pins: before }));
+        mockExec.mockImplementationOnce(async () => write(lockfile, JSON.stringify({ version: 3, pins: after })));
+        inputs.set('html_report_path', 'report.html');
+        await run();
+
+        expect(outputs.get('dependenciesChanged')).toBe('true');
+        expect(outputs.get('summary')?.split('\n')).toEqual([
+            '- updated: ` source `: ` main+0123456 ` → ` main+0123456 ` (source kind changed)',
+            '- updated: ` commit `: ` main+0123456 ` → ` main+0123456 ` (revision changed)',
+            '- updated: ` both `: ` main+0123456 ` → ` main+0123456 ` (source kind and repository changed)'
+        ]);
+        const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+        expect(html).toContain('Total: 4');
+        expect(html).toContain('Updated: 3');
+        expect(html).not.toContain('class="version-arrow"');
+        const rows = html.match(/<tr[^>]*>\s*<td>[\s\S]*?<\/tr>/g);
+        expect(rows).toEqual([
+            expect.stringMatching(/^<tr class="updated">.*>both<\/a>/s),
+            expect.stringMatching(/^<tr class="updated">.*>commit<\/a>/s),
+            expect.stringMatching(/^<tr>.*>equivalent<\/a>/s),
+            expect.stringMatching(/^<tr class="updated">.*>source<\/a>/s)
+        ]);
     });
 
     test('distinguishes additions and removals and renders field values literally', async () => {
@@ -174,9 +225,24 @@ describe('dependency resolution', () => {
         expect(outputs.get('dependenciesChanged')).toBe('true');
         const lines = outputs.get('summary')!.split('\n');
         const notice = lines.pop();
-        expect(Buffer.byteLength(lines.join('\n'))).toBeLessThanOrEqual(64 * 1024);
+        expect(Buffer.byteLength(outputs.get('summary')!)).toBeLessThanOrEqual(64 * 1024);
         expect(lines).toHaveLength(6);
         expect(notice).toBe('- … 19 more package changes');
+    });
+
+    test('keeps the omission notice within the 64 KiB summary budget', async () => {
+        fs.unlinkSync(lockfile);
+        // Eight lines with separators fit exactly, leaving no room for the omission notice.
+        const length = 8192 - Buffer.byteLength('- added:   ` pkg-0 `: `  `\n');
+        const pins = Array.from({ length: 10 }, (_, i) => ({
+            identity: `pkg-${i}`,
+            state: { version: 'x'.repeat(length) }
+        }));
+        mockExec.mockImplementationOnce(async () => write(lockfile, JSON.stringify({ pins })));
+        await run();
+        const summary = outputs.get('summary')!;
+        expect(Buffer.byteLength(summary)).toBeLessThanOrEqual(64 * 1024);
+        expect(summary.split('\n').at(-1)).toBe('- … 3 more package changes');
     });
 
     test('retains the original when historical metadata is invalid', async () => {

@@ -132,7 +132,7 @@ After v5.0.0 is published, update the action reference from `quver/xcode-package
 
 ### Dependency changes and SBOM
 
-- Keep using `dependenciesChanged` to decide whether to open a dependency update PR. It also becomes `true` when the resolved repository, branch, or commit changes at the same release version. GitHub repository URLs are equivalent with or without the trailing `.git` suffix.
+- Keep using `dependenciesChanged` to decide whether to open a dependency update PR. It also becomes `true` when the source kind, repository, branch, or commit changes at the same release version. GitHub repository URLs are equivalent with or without the trailing `.git` suffix.
 - Use `summary` as Markdown for the PR body. Its package names and versions are rendered as inline code, and long summaries include an omitted-changes count. For structured pin data, read `Package.resolved` directly.
 - List development-only packages in `development_packages` to keep them excluded in the SBOM. All other components default to `required`. Swift components with a PURL use the repository name and namespace in `name` and `group`. Update SBOM readers to accept omitted `group`, `version` and `purl` fields. The resolved commit and branch are recorded separately when available.
 - The HTML graph works offline and shows inferred relationships from the selected projects and resolved checkouts. Automatic Development labels are limited to dependencies identified in test targets of those Xcode projects.
@@ -172,12 +172,12 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 
 ## Outputs
 
-| Output                | Description                                                                                     |
-| --------------------- | ----------------------------------------------------------------------------------------------- |
-| `dependenciesChanged` | `'true'` if any package was added, removed, or changed version, branch, revision, or repository |
-| `summary`             | Human-readable list of changes, suitable for a PR body                                          |
-| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)          |
-| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)              |
+| Output                | Description                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `dependenciesChanged` | `'true'` if a package was added, removed, or changed version, branch, revision, repository, or source kind |
+| `summary`             | Human-readable list of changes, suitable for a PR body                                                     |
+| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                     |
+| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                         |
 
 ## HTML dependency report
 
@@ -233,6 +233,7 @@ Identities are matched case-insensitively against the `identity` field in `Packa
 - removed: ` old-package `: ` 2.0.0 `
 - added:   ` swift-snapshot-testing `: ` 1.18.9 `
 - updated: ` firebase `: ` 11.12.0 ` → ` 11.13.0 `
+- updated: ` example `: ` main+0123456 ` → ` main+0123456 ` (source kind changed)
 ```
 
 ## Reporting issues and feature requests

@@ -412,7 +412,7 @@ let text = "\(hostname)"`
         const after = new Map([
             ['current', info('https://account:sample-password@packages.example/current?sample-query=1')]
         ]);
-        const output = generateHtmlReport(before, after, comparePackages(before, after));
+        const output = generateHtmlReport(comparePackages(before, after));
 
         expect(output).toContain('href="https://packages.example/current"');
         expect(output).toContain('removed</td>');
@@ -433,14 +433,7 @@ let text = "\(hostname)"`
                 ['two', ['library']]
             ])
         };
-        const output = generateHtmlReport(
-            packages,
-            packages,
-            comparePackages(packages, packages),
-            new Set(),
-            new Map(),
-            graph
-        );
+        const output = generateHtmlReport(comparePackages(packages, packages), new Set(), new Map(), graph);
 
         expect(output.split(largeVersion)).toHaveLength(2);
         expect(output).toContain('Missing links and highlights indicate unknown relationships.');

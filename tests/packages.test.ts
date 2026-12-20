@@ -90,7 +90,10 @@ describe('parsing resolved versions', () => {
         const after = getPackagesWithInfo('Package.resolved');
 
         expect(before.get('some-package')?.version).not.toBe(after.get('some-package')?.version);
-        expect(comparePackages(before, after).updated).toEqual(['some-package']);
+        expect(comparePackages(before, after).packages.get('some-package')).toMatchObject({
+            status: 'updated',
+            reasons: ['revision']
+        });
     });
 
     test('parses the legacy v1 Package.resolved format ({ object: { pins } })', () => {
@@ -165,7 +168,7 @@ describe('getPackagesWithInfo', () => {
 });
 
 describe('comparePackages', () => {
-    test('no changes returns empty results', () => {
+    test('keeps stable pins without counting them as changes', () => {
         const before = new Map([
             ['firebase', makeInfo('11.0.0')],
             ['jwt', makeInfo('3.3.0')]
@@ -175,11 +178,11 @@ describe('comparePackages', () => {
             ['jwt', makeInfo('3.3.0')]
         ]);
 
-        const { removed, added, updated } = comparePackages(before, after);
-
-        expect(removed).toHaveLength(0);
-        expect(added).toHaveLength(0);
-        expect(updated).toHaveLength(0);
+        const diff = comparePackages(before, after);
+        expect(diff.counts).toEqual({ removed: 0, added: 0, updated: 0 });
+        expect(diff.changeCount).toBe(0);
+        expect(diff.packages.size).toBe(2);
+        expect(diff.packages.get('jwt')).toMatchObject({ status: 'unchanged', reasons: [] });
     });
 
     test('detects multiple changes at once', () => {
@@ -194,33 +197,39 @@ describe('comparePackages', () => {
             ['adjust', makeInfo('5.5.0')]
         ]);
 
-        const { removed, added, updated } = comparePackages(before, after);
-
-        expect(removed).toEqual(['jwt']);
-        expect(added).toEqual(['snapshot-testing']);
-        expect(updated).toEqual(['firebase']);
+        const diff = comparePackages(before, after);
+        expect(diff.counts).toEqual({ removed: 1, added: 1, updated: 1 });
+        expect(diff.changeCount).toBe(3);
+        expect(diff.packages.get('jwt')).toEqual({ status: 'removed', before: before.get('jwt') });
+        expect(diff.packages.get('snapshot-testing')).toEqual({
+            status: 'added',
+            after: after.get('snapshot-testing')
+        });
+        expect(diff.packages.get('firebase')).toEqual({
+            status: 'updated',
+            before: before.get('firebase'),
+            after: after.get('firebase'),
+            reasons: ['version']
+        });
+        expect(diff.packages.get('adjust')?.status).toBe('unchanged');
     });
 
     test('handles empty before', () => {
         const before = new Map<string, PackageInfo>();
         const after = new Map([['firebase', makeInfo('11.0.0')]]);
 
-        const { removed, added, updated } = comparePackages(before, after);
-
-        expect(removed).toHaveLength(0);
-        expect(added).toEqual(['firebase']);
-        expect(updated).toHaveLength(0);
+        const diff = comparePackages(before, after);
+        expect(diff.counts).toEqual({ removed: 0, added: 1, updated: 0 });
+        expect(diff.packages.get('firebase')?.status).toBe('added');
     });
 
     test('handles empty after', () => {
         const before = new Map([['firebase', makeInfo('11.0.0')]]);
         const after = new Map<string, PackageInfo>();
 
-        const { removed, added, updated } = comparePackages(before, after);
-
-        expect(removed).toEqual(['firebase']);
-        expect(added).toHaveLength(0);
-        expect(updated).toHaveLength(0);
+        const diff = comparePackages(before, after);
+        expect(diff.counts).toEqual({ removed: 1, added: 0, updated: 0 });
+        expect(diff.packages.get('firebase')?.status).toBe('removed');
     });
 });
 
@@ -238,8 +247,6 @@ describe('generateHtmlReport', () => {
             ['stable', makeInfo('4.0.0')]
         ]);
         const html = generateHtmlReport(
-            before,
-            after,
             comparePackages(before, after),
             new Set(['snapshot-testing']),
             new Map([['firebase', '12.5.0']])
@@ -278,7 +285,7 @@ describe('generateHtmlReport', () => {
         const before = new Map([['firebase', { ...packageInfo, state: { revision: 'previous' } }]]);
         const after = new Map([['firebase', { ...packageInfo, state: { revision: 'current' } }]]);
 
-        const html = generateHtmlReport(before, after, comparePackages(before, after));
+        const html = generateHtmlReport(comparePackages(before, after));
 
         expect(html).toContain('⬆ updated');
         expect(html).toContain('<td><code>11.0.0</code></td>');
@@ -289,7 +296,7 @@ describe('generateHtmlReport', () => {
     test('does not render a javascript: URL as a clickable link', () => {
         const info = new Map([['evil-pkg', makeInfo('1.0.0', 'javascript:alert(document.cookie)')]]);
 
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
+        const html = generateHtmlReport(comparePackages(info, info));
 
         expect(html).not.toContain('href="javascript:');
         expect(html).toContain('evil-pkg');
@@ -298,7 +305,7 @@ describe('generateHtmlReport', () => {
     test('renders package name as plain text when url is empty', () => {
         const info = new Map([['no-url-pkg', makeInfo('1.0.0', '')]]);
 
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
+        const html = generateHtmlReport(comparePackages(info, info));
 
         expect(html).toContain('no-url-pkg');
         expect(html).not.toContain('href=');
@@ -307,7 +314,7 @@ describe('generateHtmlReport', () => {
     test('renders the dependency graph offline when relationships are provided', () => {
         const info = new Map([['firebase', makeInfo('11.0.0')]]);
 
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] }, new Set(), new Map(), {
+        const html = generateHtmlReport(comparePackages(info, info), new Set(), new Map(), {
             direct: new Set(['firebase']),
             edges: new Map()
         });
@@ -321,14 +328,14 @@ describe('generateHtmlReport', () => {
     test('omits the dependency graph section when no graph is provided', () => {
         const info = new Map([['firebase', makeInfo('11.0.0')]]);
 
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] });
+        const html = generateHtmlReport(comparePackages(info, info));
 
         expect(html).not.toContain('Dependency graph');
     });
 
     test('HTML-escapes graph labels', () => {
         const info = new Map([['a<b & c', makeInfo('')]]);
-        const html = generateHtmlReport(info, info, { removed: [], added: [], updated: [] }, new Set(), new Map(), {
+        const html = generateHtmlReport(comparePackages(info, info), new Set(), new Map(), {
             direct: new Set(),
             edges: new Map([['a<b & c', ['missing']]])
         });
