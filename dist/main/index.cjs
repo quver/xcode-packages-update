@@ -1068,14 +1068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path12 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path13 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path12 && path12[0] !== "/") {
-          path12 = `/${path12}`;
+        if (path13 && path13[0] !== "/") {
+          path13 = `/${path13}`;
         }
-        return new URL(`${origin}${path12}`);
+        return new URL(`${origin}${path13}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -1526,39 +1526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path12, origin }
+          request: { method, path: path13, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path12);
+        debuglog("sending request to %s %s/%s", method, origin, path13);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path12, origin },
+          request: { method, path: path13, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path12,
+          path13,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path12, origin }
+          request: { method, path: path13, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path12);
+        debuglog("trailers received from %s %s/%s", method, origin, path13);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path12, origin },
+          request: { method, path: path13, origin },
           error: error2
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path12,
+          path13,
           error2.message
         );
       });
@@ -1607,9 +1607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path12, origin }
+            request: { method, path: path13, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path12);
+          debuglog("sending request to %s %s/%s", method, origin, path13);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -1672,7 +1672,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path12,
+        path: path13,
         method,
         body,
         headers,
@@ -1687,11 +1687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path12 !== "string") {
+        if (typeof path13 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path12[0] !== "/" && !(path12.startsWith("http://") || path12.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path13[0] !== "/" && !(path13.startsWith("http://") || path13.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path12)) {
+        } else if (invalidPathRegex.test(path13)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -1757,7 +1757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path12, query) : path12;
+        this.path = query ? buildURL(path13, query) : path13;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -6462,7 +6462,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path12, host, upgrade, blocking, reset } = request;
+      const { method, path: path13, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -6543,7 +6543,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path12} HTTP/1.1\r
+      let header = `${method} ${path13} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -7072,7 +7072,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path12, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path13, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -7169,7 +7169,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path12;
+      headers[HTTP2_HEADER_PATH] = path13;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -7522,10 +7522,10 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path12 = search ? `${pathname}${search}` : pathname;
+        const path13 = search ? `${pathname}${search}` : pathname;
         const crossOrigin = !this.opts.origin || new URL(this.opts.origin).origin !== origin;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, crossOrigin);
-        this.opts.path = path12;
+        this.opts.path = path13;
         if (crossOrigin && this.opts.servername != null) {
           this.opts.servername = null;
         }
@@ -8767,10 +8767,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path12 = "/",
+          path: path13 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path12;
+        opts.path = origin + path13;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -10752,20 +10752,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path12) {
-      if (typeof path12 !== "string") {
-        return path12;
+    function safeUrl(path13) {
+      if (typeof path13 !== "string") {
+        return path13;
       }
-      const pathSegments = path12.split("?");
+      const pathSegments = path13.split("?");
       if (pathSegments.length !== 2) {
-        return path12;
+        return path13;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path12, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path12);
+    function matchKey(mockDispatch2, { path: path13, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path13);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -10787,7 +10787,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path12 }) => matchValue(safeUrl(path12), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path13 }) => matchValue(safeUrl(path13), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -10825,9 +10825,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path12, method, body, headers, query } = opts;
+      const { path: path13, method, body, headers, query } = opts;
       return {
-        path: path12,
+        path: path13,
         method,
         body,
         headers,
@@ -11290,10 +11290,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path12, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path13, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path12,
+            Path: path13,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -16181,9 +16181,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path12) {
-      for (let i = 0; i < path12.length; ++i) {
-        const code = path12.charCodeAt(i);
+    function validateCookiePath(path13) {
+      for (let i = 0; i < path13.length; ++i) {
+        const code = path13.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -19115,11 +19115,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path12 = opts.path;
+          let path13 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path12 = `/${path12}`;
+            path13 = `/${path13}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path12);
+          url = new URL(util.parseOrigin(url).origin + path13);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -20399,8 +20399,8 @@ function saveState(name, value) {
 }
 
 // src/main.ts
-var import_fs5 = __toESM(require("fs"), 1);
-var import_path6 = __toESM(require("path"), 1);
+var import_fs6 = __toESM(require("fs"), 1);
+var import_path7 = __toESM(require("path"), 1);
 var import_string_decoder = require("string_decoder");
 
 // src/lockfile-recovery.ts
@@ -20446,7 +20446,7 @@ function safePath(root, target, leaf, allowMissing = false) {
   }
   return current;
 }
-function readRegularText(file, maxBytes, preserveBOM = false) {
+function readRegularBytes(file, maxBytes) {
   const fd = import_fs2.default.openSync(file, import_fs2.default.constants.O_RDONLY | import_fs2.default.constants.O_NOFOLLOW | import_fs2.default.constants.O_NONBLOCK);
   try {
     const stat2 = import_fs2.default.fstatSync(fd);
@@ -20456,16 +20456,16 @@ function readRegularText(file, maxBytes, preserveBOM = false) {
     let length = 0;
     while (length < buffer.length) {
       const count = import_fs2.default.readSync(fd, buffer, length, buffer.length - length, null);
-      if (count === 0)
-        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(
-          buffer.subarray(0, length)
-        );
+      if (count === 0) return buffer.subarray(0, length);
       length += count;
     }
     throw new Error("File grew during the read.");
   } finally {
     import_fs2.default.closeSync(fd);
   }
+}
+function readRegularText(file, maxBytes, preserveBOM = false) {
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(readRegularBytes(file, maxBytes));
 }
 function writeReport(root, file, content) {
   const target = safePath(root, file, "file", true);
@@ -20665,10 +20665,13 @@ function createSavedDirectory(key, root, base) {
 function snapshotFile(directory) {
   return import_path4.default.join(directory, "Package.resolved");
 }
+function createScratchDirectory(root, base) {
+  return createSavedDirectory(SCRATCH, root, base);
+}
 function prepareLockfile(root, lockfile, scratchBase, runnerTemp) {
   const original = statIfPresent(lockfile);
   const before = original ? getPackagesWithInfo(lockfile) : /* @__PURE__ */ new Map();
-  const scratch = createSavedDirectory(SCRATCH, root, scratchBase || ".spm-tmp");
+  const scratch = createScratchDirectory(root, scratchBase || ".spm-tmp");
   const snapshot = original ? createSavedDirectory(SNAPSHOT, runnerTemp || import_os3.default.tmpdir(), "xcode-packages-snapshot") : void 0;
   if (snapshot) {
     saveState(WORKSPACE, root);
@@ -20719,6 +20722,7 @@ function inspectWorkspace(root, workspace, scheme) {
   const projects = /* @__PURE__ */ new Set();
   let references = 0;
   let complete = true;
+  let unsupportedReferences = false;
   let schemeFound = false;
   const tags = contents.replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").matchAll(/<(\/?)(Group|FileRef)(?=[\s/>])([^<>]*)>/g);
   for (const [, closing, tag, attributes] of tags) {
@@ -20736,7 +20740,10 @@ function inspectWorkspace(root, workspace, scheme) {
       if (!attributes.trimEnd().endsWith("/")) groups.push(location ? target : group);
       continue;
     }
-    if (import_path5.default.extname(decoded) !== ".xcodeproj") continue;
+    if (import_path5.default.extname(decoded) !== ".xcodeproj") {
+      unsupportedReferences = true;
+      continue;
+    }
     if (!target) {
       complete = false;
       continue;
@@ -20754,11 +20761,19 @@ function inspectWorkspace(root, workspace, scheme) {
       complete = false;
     }
   }
-  return { projects: [...projects], complete, schemeFound };
+  return { projects: [...projects], complete, schemeFound, unsupportedReferences };
+}
+function projectFormat(directory) {
+  const pbx = statIfPresent(import_path5.default.join(directory, "project.pbxproj"));
+  const json = statIfPresent(import_path5.default.join(directory, "project.xcproj"));
+  if (Boolean(pbx) === Boolean(json)) throw new Error("Expected exactly one project.pbxproj or project.xcproj.");
+  return json ? "xcproj" : "pbxproj";
+}
+function xcodeArguments(container, scheme) {
+  return scheme === void 0 ? ["-project", container] : ["-workspace", container, "-scheme", scheme];
 }
 function selectXcodeContainer(root, input, scheme) {
   const container = safePath(root, import_path5.default.resolve(root, input), "directory");
-  const args = scheme === void 0 ? ["-project", container] : ["-workspace", container, "-scheme", scheme];
   const lockfileDirectory = scheme === void 0 ? import_path5.default.join(container, "project.xcworkspace") : container;
   const lockfile = safePath(
     root,
@@ -20768,16 +20783,18 @@ function selectXcodeContainer(root, input, scheme) {
   );
   const workspaceScheme = scheme !== void 0 && hasSharedScheme(root, container, scheme);
   if (workspaceScheme) workspaceMetadata(root, container);
-  const discovery = scheme !== void 0 && !workspaceScheme ? inspectWorkspace(root, container, scheme) : void 0;
+  let discovery = scheme !== void 0 && !workspaceScheme ? inspectWorkspace(root, container, scheme) : void 0;
   if (discovery && !discovery.schemeFound) {
     throw new Error(
       "Scheme was not found in the workspace or its referenced projects. Mark the scheme as shared in Xcode."
     );
   }
   return {
-    args,
+    args: xcodeArguments(container, scheme),
+    container,
+    scheme,
     lockfile,
-    getProjects: () => scheme === void 0 ? { projects: [container], complete: true } : discovery ?? inspectWorkspace(root, container)
+    getProjects: () => scheme === void 0 ? { projects: [container], complete: true } : discovery ??= inspectWorkspace(root, container)
   };
 }
 
@@ -21272,10 +21289,7 @@ function scanSelectedProjects(root, { projects, complete }) {
     }
     try {
       const directory = safePath(root, project, "directory");
-      const pbx = statIfPresent(import_node_path2.default.join(directory, "project.pbxproj"));
-      const json = statIfPresent(import_node_path2.default.join(directory, "project.xcproj"));
-      if (pbx && json) throw new Error("Ambiguous project format");
-      const format = json ? "xcproj" : "pbxproj";
+      const format = projectFormat(directory);
       const file = import_node_path2.default.join(directory, "project." + format);
       const content = readMetadata(root, file, MAX_PROJECT_BYTES, budget, true);
       const info2 = content === void 0 ? void 0 : parseProject(content, format);
@@ -21498,8 +21512,8 @@ function renderGraph(graph, packages) {
 ${rows.join("\n")}
 </ul>`;
 }
-function reportStatus(compare, { offline, check }) {
-  if (offline) return "<span>Offline report from Package.resolved. Updates were not checked.</span>";
+function reportStatus(compare, { summary: summary2, check }) {
+  if (summary2) return `<span>${escapeHtml(summary2)}. Updates were not checked.</span>`;
   if (check) {
     return `<span>Checked ${check.latest.size} of ${check.packages.size} packages for newer stable tags. Project compatibility was not checked.</span>`;
   }
@@ -21509,7 +21523,7 @@ function reportStatus(compare, { offline, check }) {
   <span>\u2B06 Updated: ${updated}</span>`;
 }
 function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), latest, graph, options = {}) {
-  const { offline, check } = options;
+  const { summary: summary2, check } = options;
   const tags = check?.latest ?? latest;
   const rows = [...compare.packages.keys()].sort().map((identity) => {
     const pin = compare.packages.get(identity);
@@ -21518,9 +21532,9 @@ function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), la
       `<tr${rowClass(pin.status)}>`,
       `  <td>${urlCell(identity, pin.after?.url)}</td>`,
       `  <td><code>${versionCell(pin)}</code></td>`,
-      offline ? "" : `  <td>${latestCell(tags?.get(identity))}</td>`,
+      summary2 ? "" : `  <td>${latestCell(tags?.get(identity))}</td>`,
       `  <td>${typeBadge(identity, devPackages)}</td>`,
-      offline ? "" : `  <td>${status}</td>`,
+      summary2 ? "" : `  <td>${status}</td>`,
       `</tr>`
     ].join("\n");
   }).join("\n");
@@ -21549,9 +21563,9 @@ ${options.declarationsComplete === false ? "<p>Some project requirements could n
   <tr>
     <th>Package</th>
     <th>Version</th>
-    ${offline ? "" : "<th>Latest available</th>"}
+    ${summary2 ? "" : "<th>Latest available</th>"}
     <th>Type</th>
-    ${offline ? "" : `<th>${check ? "Release check" : "Change"}</th>`}
+    ${summary2 ? "" : `<th>${check ? "Release check" : "Change"}</th>`}
   </tr>
 </thead>
 <tbody>
@@ -21628,14 +21642,107 @@ function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
   return JSON.stringify(sbom, null, 2);
 }
 
+// src/validate.ts
+var import_fs5 = __toESM(require("fs"), 1);
+var import_os4 = __toESM(require("os"), 1);
+var import_path6 = __toESM(require("path"), 1);
+var MAX_METADATA_BYTES2 = 16 * 1024 * 1024;
+var UNSUPPORTED_PROJECT_REFERENCE = /XCLocalSwiftPackageReference|baseConfigurationReference|wrapper\.pb-project|\.xcconfig\b|"kind"\s*:\s*"local"|file:\/\//i;
+function rejectGitPath(root, file) {
+  if (import_path6.default.relative(root, file).toLowerCase().split(import_path6.default.sep).includes(".git"))
+    throw new Error("Cannot validate files in .git.");
+}
+function readLockfile(root, file) {
+  return readRegularBytes(safePath(root, file, "file"), MAX_LOCKFILE_BYTES);
+}
+function validateScheme(text2, directory, projects) {
+  for (const [, , value] of text2.matchAll(/\bReferencedContainer\s*=\s*(["'])([\s\S]*?)\1/g)) {
+    const location = decodeLocation(value);
+    const relative2 = location.slice("container:".length);
+    if (!location.startsWith("container:") || import_path6.default.isAbsolute(relative2) || !projects.includes(import_path6.default.resolve(import_path6.default.dirname(directory), relative2))) {
+      throw new Error("The shared scheme must use relative references to projects in the workspace.");
+    }
+  }
+}
+function copySelection(root, copy, selection, lock) {
+  const { container, scheme } = selection;
+  const { projects, complete, unsupportedReferences } = selection.getProjects();
+  if (!complete || unsupportedReferences || !projects.length) {
+    throw new Error("Validation requires a workspace with relative references to projects inside the checkout.");
+  }
+  for (const project of projects) rejectGitPath(root, project);
+  const destination = (file) => import_path6.default.join(copy, import_path6.default.relative(root, file));
+  function write(file, content) {
+    const target = destination(file);
+    import_fs5.default.mkdirSync(import_path6.default.dirname(target), { recursive: true });
+    import_fs5.default.writeFileSync(target, content, { flag: "wx" });
+  }
+  let remaining = MAX_METADATA_BYTES2;
+  function metadata(directory, name, optional = false) {
+    const file = safePath(root, import_path6.default.join(directory, name), "file", optional);
+    if (optional && !statIfPresent(file)) return;
+    const text2 = readRegularText(file, remaining, true);
+    remaining -= Buffer.byteLength(text2);
+    if (name.endsWith(".xcscheme")) validateScheme(text2, directory, projects);
+    if (UNSUPPORTED_PROJECT_REFERENCE.test(text2)) {
+      throw new Error("Validation does not support local packages, nested projects or .xcconfig references.");
+    }
+    write(file, text2);
+  }
+  if (scheme !== void 0) {
+    metadata(container, "contents.xcworkspacedata");
+    for (const directory of [container, ...projects]) {
+      metadata(directory, import_path6.default.join("xcshareddata", "xcschemes", `${scheme}.xcscheme`), true);
+    }
+  }
+  for (const project of projects) metadata(project, "project." + projectFormat(project));
+  write(selection.lockfile, lock);
+  return { args: xcodeArguments(destination(container), scheme), lockfile: destination(selection.lockfile) };
+}
+async function validateLockfile(root, selection, resolve2) {
+  if (import_os4.default.platform() !== "darwin") throw new Error("mode validate requires macOS and Xcode.");
+  const extension = selection.scheme === void 0 ? ".xcodeproj" : ".xcworkspace";
+  if (import_path6.default.extname(selection.container) !== extension)
+    throw new Error(`Validation requires a ${extension} directory.`);
+  const temp = import_fs5.default.realpathSync(process.env.RUNNER_TEMP || import_os4.default.tmpdir());
+  if (temp === root || isInside(root, temp))
+    throw new Error("Validation requires a temporary directory outside the checkout.");
+  rejectGitPath(root, selection.lockfile);
+  const original = readLockfile(root, selection.lockfile);
+  const scratch = createScratchDirectory(temp, "xcode-packages-validate");
+  try {
+    const copy = import_path6.default.join(scratch.directory, "checkout");
+    const { args, lockfile } = copySelection(root, copy, selection, original);
+    const packages = getPackagesWithInfo(lockfile);
+    for (const pin of packages.values()) {
+      if (pin.kind === "localSourceControl" || /^(file:|\/|\.)/i.test(pin.url)) {
+        throw new Error("Validation does not support local packages.");
+      }
+    }
+    try {
+      await resolve2(args, import_path6.default.join(scratch.directory, "clones"), copy);
+    } finally {
+      if (!original.equals(readLockfile(root, selection.lockfile))) {
+        throw new Error("The original Package.resolved changed during validation.");
+      }
+    }
+    if (!original.equals(readLockfile(scratch.directory, lockfile))) {
+      throw new Error("Xcode changed the isolated Package.resolved during validation.");
+    }
+    return packages;
+  } finally {
+    removeOwnedDirectory(scratch);
+  }
+}
+
 // src/main.ts
 var COMMAND_FILE_VARIABLES = ["GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"];
 var XCODE_METADATA = /\.(?:pbxproj|xcproj|xcworkspacedata|xcscheme|xcconfig|xcsettings)$/;
 function reportOutput(input, workspace, runnerTemp) {
   if (!input) return;
-  const file = import_path6.default.resolve(workspace, input);
+  const file = import_path7.default.resolve(workspace, input);
   for (const root of runnerTemp ? [workspace, runnerTemp] : [workspace]) {
-    const canonical = import_fs5.default.realpathSync(root);
+    const canonical = import_fs6.default.realpathSync(root);
     const anchor = isInside(root, file) ? root : canonical;
     if (isInside(anchor, file)) {
       return { input, root: canonical, file: safePath(anchor, file, "file", true) };
@@ -21653,8 +21760,8 @@ function validateDistinctOutputs(outputs, lockfile) {
   for (const variable of COMMAND_FILE_VARIABLES) {
     const file = process.env[variable];
     if (file) {
-      destinations.add(import_path6.default.join(import_fs5.default.realpathSync.native(import_path6.default.dirname(file)), import_path6.default.basename(file)).toLowerCase());
-      if (statIfPresent(file)) destinations.add(import_fs5.default.realpathSync.native(file).toLowerCase());
+      destinations.add(import_path7.default.join(import_fs6.default.realpathSync.native(import_path7.default.dirname(file)), import_path7.default.basename(file)).toLowerCase());
+      if (statIfPresent(file)) destinations.add(import_fs6.default.realpathSync.native(file).toLowerCase());
     }
   }
   for (const output of outputs) {
@@ -21663,7 +21770,7 @@ function validateDistinctOutputs(outputs, lockfile) {
     if (destinations.has(destination)) {
       throw new Error("Each report needs its own path separate from Package.resolved and runner command files.");
     }
-    const parts = import_path6.default.relative(output.root, output.file).toLowerCase().split(import_path6.default.sep);
+    const parts = import_path7.default.relative(output.root, output.file).toLowerCase().split(import_path7.default.sep);
     if (parts.some((part) => part === "package.resolved" || XCODE_METADATA.test(part))) {
       throw new Error("Report paths must be separate from Xcode configuration and lockfiles.");
     }
@@ -21771,7 +21878,15 @@ function xcodeLogger() {
     }
   };
 }
-async function resolvePackages(args, scratchDirectory) {
+function validationEnvironment(validationRoot) {
+  const env = { TMPDIR: import_path7.default.dirname(validationRoot) };
+  for (const key of ["PATH", "HOME", "USER", "DEVELOPER_DIR", "LANG", "LC_ALL"]) {
+    const value = process.env[key];
+    if (value) env[key] = value;
+  }
+  return env;
+}
+async function resolvePackages(args, scratchDirectory, validationRoot) {
   const stdout = xcodeLogger();
   const stderr = xcodeLogger();
   try {
@@ -21780,11 +21895,17 @@ async function resolvePackages(args, scratchDirectory) {
       [
         ...args,
         "-resolvePackageDependencies",
+        ...validationRoot ? ["-disableAutomaticPackageResolution"] : [],
         "-disablePackageRepositoryCache",
         "-clonedSourcePackagesDirPath",
         scratchDirectory
       ],
-      { silent: true, listeners: { stdout: stdout.write, stderr: stderr.write } }
+      {
+        silent: true,
+        cwd: validationRoot,
+        env: validationRoot ? validationEnvironment(validationRoot) : void 0,
+        listeners: { stdout: stdout.write, stderr: stderr.write }
+      }
     );
   } finally {
     stdout.finish();
@@ -21793,8 +21914,8 @@ async function resolvePackages(args, scratchDirectory) {
 }
 async function run() {
   const mode = getInput("mode") || "update";
-  if (mode !== "update" && mode !== "report" && mode !== "check")
-    throw new Error("mode must be update, report or check.");
+  if (!["update", "report", "check", "validate"].includes(mode))
+    throw new Error("mode must be update, report, check or validate.");
   const projectInput = getInput("project_file");
   const workspaceInput = getInput("workspace_file");
   const scheme = getInput("scheme");
@@ -21809,12 +21930,9 @@ async function run() {
   }
   if (scheme && !workspaceInput)
     warning("scheme input is ignored when project_file is used without workspace_file.");
-  const root = import_fs5.default.realpathSync(process.cwd());
-  const {
-    args,
-    lockfile: packageResolved,
-    getProjects
-  } = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : void 0);
+  const root = import_fs6.default.realpathSync(process.cwd());
+  const selection = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : void 0);
+  const { args, lockfile: packageResolved, getProjects } = selection;
   const runnerTemp = process.env.RUNNER_TEMP;
   const html = reportOutput(getInput("html_report_path"), root, runnerTemp);
   const sbom = reportOutput(getInput("sbom_path"), root, runnerTemp);
@@ -21822,18 +21940,19 @@ async function run() {
   const devPackages = parseDevPackages(getInput("development_packages"));
   const update = mode === "update" ? prepareLockfile(root, packageResolved, getInput("temporary_packages_dir_path"), runnerTemp) : void 0;
   if (update) await resolvePackages(args, update.scratch.directory);
-  const after = getPackagesWithInfo(safePath(root, packageResolved, "file"));
+  const after = mode === "validate" ? await validateLockfile(root, selection, resolvePackages) : getPackagesWithInfo(safePath(root, packageResolved, "file"));
   const diff = update && comparePackages(update.before, after);
   const check = mode === "check" ? await checkPackageUpdates(after) : void 0;
+  const readOnlyTitle = mode === "validate" ? "Xcode validated Package.resolved" : "Offline report from Package.resolved";
   if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
   if (html) {
     const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
     const latest = update ? await getLatestVersions(after) : void 0;
     const directory = update && existingOwnedDirectory(update.scratch);
-    const graph = directory ? buildDependencyGraph(after, scan, import_path6.default.join(directory, "checkouts")) : void 0;
+    const graph = directory ? buildDependencyGraph(after, scan, import_path7.default.join(directory, "checkouts")) : void 0;
     const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {
       declarationsComplete: scan.declarationsComplete,
-      offline: mode === "report",
+      summary: update || check ? void 0 : readOnlyTitle,
       check
     });
     publishReport(html, "html_report_path", content);
@@ -21845,7 +21964,7 @@ async function run() {
     info(diff.changeCount ? "Dependencies changed:" : "Dependencies up to date");
     publishSummary(boundedSummary(changeLines(diff), diff.changeCount, "package changes"), diff.changeCount > 0);
   } else {
-    const summary2 = `Offline report from Package.resolved (${after.size} package${after.size === 1 ? "" : "s"}). Updates were not checked.`;
+    const summary2 = `${readOnlyTitle} (${after.size} package${after.size === 1 ? "" : "s"}). Updates were not checked.`;
     publishSummary([summary2], false);
   }
 }

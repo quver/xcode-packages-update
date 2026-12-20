@@ -40,7 +40,7 @@ export function safePath(root: string, target: string, leaf: 'file' | 'directory
 }
 
 /** The caller validates ancestry. Open the leaf without following links and cap the bytes read. */
-export function readRegularText(file: string, maxBytes: number, preserveBOM = false): string {
+export function readRegularBytes(file: string, maxBytes: number): Buffer {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
         const stat = fs.fstatSync(fd);
@@ -50,16 +50,17 @@ export function readRegularText(file: string, maxBytes: number, preserveBOM = fa
         let length = 0;
         while (length < buffer.length) {
             const count = fs.readSync(fd, buffer, length, buffer.length - length, null);
-            if (count === 0)
-                return new TextDecoder('utf-8', { fatal: true, ignoreBOM: preserveBOM }).decode(
-                    buffer.subarray(0, length)
-                );
+            if (count === 0) return buffer.subarray(0, length);
             length += count;
         }
         throw new Error('File grew during the read.');
     } finally {
         fs.closeSync(fd);
     }
+}
+
+export function readRegularText(file: string, maxBytes: number, preserveBOM = false): string {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: preserveBOM }).decode(readRegularBytes(file, maxBytes));
 }
 
 /** Replace an output with a new regular file, even if the previous output had hard links. */

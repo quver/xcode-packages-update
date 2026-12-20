@@ -12,6 +12,7 @@ import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
 import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
 import { existingOwnedDirectory } from './temp-dir.js';
+import { validateLockfile } from './validate.js';
 
 interface ReportOutput {
     input: string;
@@ -184,7 +185,16 @@ function xcodeLogger() {
     };
 }
 
-async function resolvePackages(args: string[], scratchDirectory: string): Promise<void> {
+function validationEnvironment(validationRoot: string): Record<string, string> {
+    const env: Record<string, string> = { TMPDIR: path.dirname(validationRoot) };
+    for (const key of ['PATH', 'HOME', 'USER', 'DEVELOPER_DIR', 'LANG', 'LC_ALL']) {
+        const value = process.env[key];
+        if (value) env[key] = value;
+    }
+    return env;
+}
+
+async function resolvePackages(args: string[], scratchDirectory: string, validationRoot?: string): Promise<void> {
     const stdout = xcodeLogger();
     const stderr = xcodeLogger();
     try {
@@ -193,11 +203,17 @@ async function resolvePackages(args: string[], scratchDirectory: string): Promis
             [
                 ...args,
                 '-resolvePackageDependencies',
+                ...(validationRoot ? ['-disableAutomaticPackageResolution'] : []),
                 '-disablePackageRepositoryCache',
                 '-clonedSourcePackagesDirPath',
                 scratchDirectory
             ],
-            { silent: true, listeners: { stdout: stdout.write, stderr: stderr.write } }
+            {
+                silent: true,
+                cwd: validationRoot,
+                env: validationRoot ? validationEnvironment(validationRoot) : undefined,
+                listeners: { stdout: stdout.write, stderr: stderr.write }
+            }
         );
     } finally {
         stdout.finish();
@@ -207,8 +223,8 @@ async function resolvePackages(args: string[], scratchDirectory: string): Promis
 
 export async function run(): Promise<void> {
     const mode = core.getInput('mode') || 'update';
-    if (mode !== 'update' && mode !== 'report' && mode !== 'check')
-        throw new Error('mode must be update, report or check.');
+    if (!['update', 'report', 'check', 'validate'].includes(mode))
+        throw new Error('mode must be update, report, check or validate.');
 
     const projectInput = core.getInput('project_file');
     const workspaceInput = core.getInput('workspace_file');
@@ -226,11 +242,8 @@ export async function run(): Promise<void> {
         core.warning('scheme input is ignored when project_file is used without workspace_file.');
 
     const root = fs.realpathSync(process.cwd());
-    const {
-        args,
-        lockfile: packageResolved,
-        getProjects
-    } = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : undefined);
+    const selection = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : undefined);
+    const { args, lockfile: packageResolved, getProjects } = selection;
 
     const runnerTemp = process.env.RUNNER_TEMP;
     const html = reportOutput(core.getInput('html_report_path'), root, runnerTemp);
@@ -244,9 +257,14 @@ export async function run(): Promise<void> {
             : undefined;
     if (update) await resolvePackages(args, update.scratch.directory);
 
-    const after = getPackagesWithInfo(safePath(root, packageResolved, 'file'));
+    const after =
+        mode === 'validate'
+            ? await validateLockfile(root, selection, resolvePackages)
+            : getPackagesWithInfo(safePath(root, packageResolved, 'file'));
     const diff = update && comparePackages(update.before, after);
     const check = mode === 'check' ? await checkPackageUpdates(after) : undefined;
+    const readOnlyTitle =
+        mode === 'validate' ? 'Xcode validated Package.resolved' : 'Offline report from Package.resolved';
     if (sbom) publishReport(sbom, 'sbom_path', generateSbom(after, devPackages));
     if (html) {
         const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
@@ -255,7 +273,7 @@ export async function run(): Promise<void> {
         const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;
         const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {
             declarationsComplete: scan.declarationsComplete,
-            offline: mode === 'report',
+            summary: update || check ? undefined : readOnlyTitle,
             check
         });
         publishReport(html, 'html_report_path', content);
@@ -269,7 +287,7 @@ export async function run(): Promise<void> {
         core.info(diff.changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
         publishSummary(boundedSummary(changeLines(diff), diff.changeCount, 'package changes'), diff.changeCount > 0);
     } else {
-        const summary = `Offline report from Package.resolved (${after.size} package${after.size === 1 ? '' : 's'}). Updates were not checked.`;
+        const summary = `${readOnlyTitle} (${after.size} package${after.size === 1 ? '' : 's'}). Updates were not checked.`;
         publishSummary([summary], false);
     }
 }

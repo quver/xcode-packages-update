@@ -11,7 +11,7 @@
 
 </div>
 
-Update Swift Package Manager dependencies with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. All modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
+Update Swift Package Manager dependencies or validate the current pins with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. All modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
 
 ## Features
 
@@ -25,7 +25,7 @@ Update Swift Package Manager dependencies with Xcode, check for newer stable Git
 
 By default, `mode: update` runs Xcode on macOS and reports changes. The update examples use v5. For existing v4 workflows, see [the migration guide](#migrate-from-v4-to-v500).
 
-The development version adds `check` and `report`. Pin the action to a commit that includes the mode you need. The published v5 action always runs an update.
+The development version adds `check`, `report` and `validate`. Pin the action to a commit that includes the mode you need. The published v5 action always runs an update.
 
 ### Check for newer releases without Xcode
 
@@ -64,6 +64,21 @@ with:
 ```
 
 For a workspace, replace `project_file` with `workspace_file` and `scheme`. Both report paths are optional. The action returns `dependenciesChanged=false` and a package count in `summary` even if you omit both paths. The offline HTML report shows pinned versions and package types. It omits release lookups, change comparisons and the graph inferred from cloned dependencies.
+
+### Validate pinned versions with Xcode
+
+Use `mode: validate` on macOS to check whether Xcode can resolve the selected project or workspace using the existing `Package.resolved`. Xcode may download pinned packages. The action skips release lookups.
+
+```yaml
+with:
+  mode: validate
+  workspace_file: 'MyApp.xcworkspace'
+  scheme: 'MyApp'
+```
+
+For a project, use `project_file` alone. The action runs `xcodebuild -resolvePackageDependencies -disableAutomaticPackageResolution` on a temporary copy outside the checkout. The step fails if resolution fails or either lockfile changes, even by a single byte. Success returns `dependenciesChanged=false`, a package count in `summary` and any requested reports.
+
+Validation copies only the lockfile, workspace metadata, selected shared scheme and project definitions (`project.pbxproj` or `project.xcproj`). Keep workspace references relative to the checkout and limit them to Xcode projects. Local packages, nested projects and external `.xcconfig` files are unsupported. The isolated copy excludes project-local SwiftPM configuration such as mirrors. Use a runner with `RUNNER_TEMP` outside the checkout.
 
 ### With an Xcode project
 
@@ -198,29 +213,29 @@ Maintainers of this repository should also follow the [Release and Codecov envir
 
 ## Inputs
 
-| Input                         | Required                      | Default    | Description                                                                                                                                  |
-| ----------------------------- | ----------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`                        | No                            | `update`   | `update` resolves with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline.                                  |
-| `project_file`                | Yes (if no `workspace_file`)  | —          | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                     |
-| `workspace_file`              | Yes (if no `project_file`)    | —          | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                     |
-| `scheme`                      | Yes (if `workspace_file` set) | —          | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                |
-| `temporary_packages_dir_path` | No                            | `.spm-tmp` | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                               |
-| `html_report_path`            | No                            | —          | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                       |
-| `sbom_path`                   | No                            | —          | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                |
-| `development_packages`        | No                            | —          | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions. |
+| Input                         | Required                      | Default    | Description                                                                                                                                          |
+| ----------------------------- | ----------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`                        | No                            | `update`   | `update` resolves with Xcode. `validate` verifies the pins with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline. |
+| `project_file`                | Yes (if no `workspace_file`)  | —          | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                             |
+| `workspace_file`              | Yes (if no `project_file`)    | —          | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                             |
+| `scheme`                      | Yes (if `workspace_file` set) | —          | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                        |
+| `temporary_packages_dir_path` | No                            | `.spm-tmp` | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                                       |
+| `html_report_path`            | No                            | —          | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                               |
+| `sbom_path`                   | No                            | —          | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                        |
+| `development_packages`        | No                            | —          | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions.         |
 
 Project paths, lockfiles, shared schemes, and report destinations must use ordinary files or directories. Workspace scheme discovery covers referenced projects inside the checkout. Use separate report paths clear of Xcode configuration files, lockfiles and runner command files. The action creates report parent directories as needed.
 
 ## Outputs
 
-| Output                | Description                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------- |
-| `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` in check and report modes. |
-| `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check mode only)                              |
-| `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check mode only)      |
-| `summary`             | Changes in update mode, newer tags and skipped packages in check mode or a package count in report mode |
-| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                  |
-| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                      |
+| Output                | Description                                                                                                           |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` in check, report and validate modes.     |
+| `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check mode only)                                            |
+| `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check mode only)                    |
+| `summary`             | Changes in update mode, newer tags and skipped packages in check mode or a package count in report and validate modes |
+| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                                |
+| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                                    |
 
 ## HTML dependency report
 
