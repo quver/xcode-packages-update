@@ -3,13 +3,14 @@ import path from 'node:path';
 import type { PackageInfo } from './packages.js';
 import type { ProjectSelection } from './project-paths.js';
 import { repositoryGraphKey } from './repository-url.js';
-import { readRegularText, safePath } from './safe-files.js';
+import { readRegularText, safePath, statIfPresent } from './safe-files.js';
+import { collectProjectDeclarations, type ProjectScan } from './project-declarations.js';
+import { lex, parseProject } from './project-syntax.js';
 
 const MAX_PROJECT_BYTES = 2 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_METADATA_BYTES = 8 * 1024 * 1024;
 const MAX_METADATA_FILES = 256;
-const MAX_TOKENS = 150_000;
 const MAX_EDGES = 4_096;
 
 interface MetadataBudget {
@@ -17,7 +18,13 @@ interface MetadataBudget {
     files: number;
 }
 
-function readMetadata(root: string, file: string, limit: number, budget: MetadataBudget): string | undefined {
+function readMetadata(
+    root: string,
+    file: string,
+    limit: number,
+    budget: MetadataBudget,
+    preserveBOM = false
+): string | undefined {
     if (budget.files <= 0 || budget.bytes <= 0) return undefined;
     budget.files--;
     try {
@@ -25,208 +32,52 @@ function readMetadata(root: string, file: string, limit: number, budget: Metadat
         const size = fs.lstatSync(target).size;
         if (size > limit || size >= budget.bytes) return undefined;
         budget.bytes -= size + 1;
-        return readRegularText(target, size);
+        return readRegularText(target, size, preserveBOM);
     } catch {
         return undefined;
     }
-}
-
-type Token = { kind: 'word' | 'string' | 'punctuation'; value: string; escaped?: boolean };
-
-function lex(content: string, dialect: 'pbx' | 'swift'): Token[] | undefined {
-    const tokens: Token[] = [];
-    const word = dialect === 'pbx' ? /[\w.$/+<>-]/ : /[\w]/;
-    let position = 0;
-    while (position < content.length) {
-        if (tokens.length === MAX_TOKENS) return undefined;
-        const character = content[position++];
-        const next = content[position];
-        if (/\s/.test(character)) continue;
-        if (character === '/' && next === '/') {
-            while (position < content.length && !/[\r\n]/.test(content[position])) position++;
-            continue;
-        }
-        if (character === '/' && next === '*') {
-            position++;
-            let depth = 1;
-            while (depth > 0 && position < content.length) {
-                if (content.startsWith('/*', position) && dialect === 'swift') {
-                    depth++;
-                    position += 2;
-                } else if (content.startsWith('*/', position)) {
-                    depth--;
-                    position += 2;
-                } else {
-                    position++;
-                }
-            }
-            if (depth !== 0) return undefined;
-            continue;
-        }
-        // A Swift regex, raw string, or interpolation requires the compiler to distinguish code from data.
-        // Leave the entire manifest unclassified rather than treating possible literal contents as calls.
-        if (dialect === 'swift' && (character === '/' || (character === '#' && (next === '"' || next === '#')))) {
-            return undefined;
-        }
-        if (character === '"') {
-            if (dialect === 'swift' && content.startsWith('""', position)) return undefined;
-            const start = position;
-            let escaped = false;
-            while (position < content.length && content[position] !== '"') {
-                if (content[position] === '\\') {
-                    if (dialect === 'swift' && content[position + 1] === '(') return undefined;
-                    escaped = true;
-                    position++;
-                }
-                position++;
-            }
-            if (position >= content.length) return undefined;
-            tokens.push({ kind: 'string', value: content.slice(start, position++), escaped });
-        } else if (word.test(character)) {
-            const start = position - 1;
-            while (position < content.length && word.test(content[position])) position++;
-            tokens.push({ kind: 'word', value: content.slice(start, position) });
-        } else {
-            tokens.push({ kind: 'punctuation', value: character });
-        }
-    }
-    return tokens;
-}
-
-type PbxDictionary = Map<string, PbxValue>;
-type PbxValue = string | PbxValue[] | PbxDictionary;
-
-function parsePbxProject(content: string): PbxDictionary | undefined {
-    const tokens = lex(content, 'pbx');
-    if (!tokens) return undefined;
-    const input = tokens;
-    let position = 0;
-
-    function consume(symbol: string): boolean {
-        const token = input[position];
-        if (token?.kind !== 'punctuation' || token.value !== symbol) return false;
-        position++;
-        return true;
-    }
-
-    function readValue(depth: number): PbxValue {
-        if (depth > 48) throw new Error('Project metadata nested too deeply');
-        if (consume('{')) {
-            const dictionary: PbxDictionary = new Map();
-            while (!consume('}')) {
-                const key = input[position++];
-                if (!key || key.kind === 'punctuation' || !consume('=') || dictionary.has(key.value)) {
-                    throw new Error('Invalid project field');
-                }
-                dictionary.set(key.value, readValue(depth + 1));
-                if (!consume(';')) throw new Error('Invalid project field');
-            }
-            return dictionary;
-        }
-        if (consume('(')) {
-            const array: PbxValue[] = [];
-            while (!consume(')')) {
-                array.push(readValue(depth + 1));
-                if (!consume(',')) {
-                    if (!consume(')')) throw new Error('Invalid project list');
-                    break;
-                }
-            }
-            return array;
-        }
-        const value = input[position++];
-        if (!value || value.kind === 'punctuation') throw new Error('Invalid project value');
-        return value.escaped ? value.value.replace(/\\(["\\])/g, '$1') : value.value;
-    }
-
-    try {
-        const root = readValue(0);
-        return position === input.length && root instanceof Map ? root : undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-interface ProjectScan {
-    direct: Set<string>;
-    development: Set<string>;
-    application: Set<string>;
-    complete: boolean;
-}
-
-function projectObject(objects: PbxDictionary, reference: PbxValue | undefined): PbxDictionary | undefined {
-    const object = typeof reference === 'string' ? objects.get(reference) : undefined;
-    return object instanceof Map ? object : undefined;
-}
-
-function collectProjectReferences(root: PbxDictionary, scan: ProjectScan): boolean {
-    const objects = root.get('objects');
-    if (!(objects instanceof Map)) return false;
-    const project = projectObject(objects, root.get('rootObject'));
-    if (project?.get('isa') !== 'PBXProject') return false;
-    const refs = project.get('packageReferences');
-    const targets = project.get('targets');
-    if ((refs !== undefined && !Array.isArray(refs)) || (targets !== undefined && !Array.isArray(targets)))
-        return false;
-
-    const sourceByReference = new Map<PbxValue, string>();
-    let complete = true;
-    for (const reference of refs ?? []) {
-        const record = projectObject(objects, reference);
-        const location = record?.get('repositoryURL');
-        const source = typeof location === 'string' ? repositoryGraphKey(location) : undefined;
-        if (record?.get('isa') !== 'XCRemoteSwiftPackageReference' || !source) {
-            complete = false;
-            continue;
-        }
-        scan.direct.add(source);
-        sourceByReference.set(reference, source);
-    }
-
-    for (const target of targets ?? []) {
-        const record = projectObject(objects, target);
-        if (record?.get('isa') !== 'PBXNativeTarget') continue;
-        const dependencies = record.get('packageProductDependencies');
-        if (!Array.isArray(dependencies)) continue;
-        const productType = record.get('productType');
-        const matches =
-            productType === 'com.apple.product-type.bundle.unit-test' ||
-            productType === 'com.apple.product-type.bundle.ui-testing'
-                ? scan.development
-                : scan.application;
-        for (const dependency of dependencies) {
-            const product = projectObject(objects, dependency);
-            if (product?.get('isa') !== 'XCSwiftPackageProductDependency') continue;
-            const reference = product.get('package');
-            const source = reference === undefined ? undefined : sourceByReference.get(reference);
-            if (source) matches.add(source);
-        }
-    }
-    return complete;
 }
 
 /** Reads only the projects selected by Xcode or referenced by the selected workspace. */
 export function scanSelectedProjects(root: string, { projects, complete }: ProjectSelection): ProjectScan {
     const scan: ProjectScan = {
         direct: new Set(),
+        declarations: [],
+        declarationsComplete: true,
         development: new Set(),
         application: new Set(),
         complete: complete && projects.length > 0
     };
     const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
+    let visited = 0;
     for (const project of new Set(projects)) {
-        if (budget.files <= 0 || budget.bytes <= 0) {
+        // Count ambiguous and inaccessible projects even when no file can be read.
+        if (++visited > MAX_METADATA_FILES || budget.bytes <= 0) {
             scan.complete = false;
             break;
         }
-        const content = readMetadata(root, path.join(project, 'project.pbxproj'), MAX_PROJECT_BYTES, budget);
-        const projectInfo = content === undefined ? undefined : parsePbxProject(content);
-        if (!projectInfo || !collectProjectReferences(projectInfo, scan)) scan.complete = false;
+        try {
+            const directory = safePath(root, project, 'directory');
+            const pbx = statIfPresent(path.join(directory, 'project.pbxproj'));
+            const json = statIfPresent(path.join(directory, 'project.xcproj'));
+            if (pbx && json) throw new Error('Ambiguous project format');
+            const format = json ? 'xcproj' : 'pbxproj';
+            const file = path.join(directory, 'project.' + format);
+            // Keep the byte-order mark in the text so declaration spans index the original source.
+            const content = readMetadata(root, file, MAX_PROJECT_BYTES, budget, true);
+            const info = content === undefined ? undefined : parseProject(content, format);
+            if (!info || !collectProjectDeclarations(info, { project: directory, file, format }, scan))
+                scan.complete = false;
+        } catch {
+            scan.complete = false;
+        }
     }
+    scan.declarationsComplete &&= scan.complete;
     return scan;
 }
 
 interface HtmlClassification {
+    declarationsComplete: boolean;
     development: Set<string>;
     direct: ReadonlySet<string>;
     sources: ReadonlyMap<string, string | undefined>;
@@ -256,7 +107,12 @@ export function classifyHtmlPackages(
         const identity = sources.get(source);
         if (identity) direct.add(identity);
     }
-    return { development, direct, sources };
+    return {
+        development,
+        direct,
+        sources,
+        declarationsComplete: scan.declarationsComplete && direct.size === scan.direct.size
+    };
 }
 
 function manifestSources(content: string): string[] {

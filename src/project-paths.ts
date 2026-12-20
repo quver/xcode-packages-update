@@ -38,7 +38,7 @@ function inspectWorkspace(root: string, workspace: string, scheme?: string) {
     }
 
     const workspaceDir = path.dirname(workspace);
-    const groups = [workspaceDir];
+    const groups: (string | undefined)[] = [workspaceDir];
     const projects = new Set<string>();
     let references = 0;
     let complete = true;
@@ -53,14 +53,20 @@ function inspectWorkspace(root: string, workspace: string, scheme?: string) {
         }
         const group = groups[groups.length - 1];
         const location = /(?:^|\s)location\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
-        const [, kind, relative] = /^(group|container):([\s\S]*)$/.exec(location?.[1] ?? location?.[2] ?? '') ?? [];
-        const decoded = relative === undefined ? undefined : decodeLocation(relative);
-        const target =
-            decoded !== undefined && !path.isAbsolute(decoded)
-                ? path.resolve(kind === 'group' ? group : workspaceDir, decoded)
-                : undefined;
-        if (tag === 'Group' && !attributes.trimEnd().endsWith('/')) groups.push(target ?? group);
-        if (tag !== 'FileRef' || !target || path.extname(target) !== '.xcodeproj') continue;
+        const decoded = decodeLocation(location?.[1] ?? location?.[2] ?? '');
+        const [, kind, relative] = /^(group|container):([\s\S]*)$/.exec(decoded) ?? [];
+        const base = kind === 'group' ? group : workspaceDir;
+        const target = base && kind && !path.isAbsolute(relative) ? path.resolve(base, relative) : undefined;
+        if (tag === 'Group') {
+            // A group without a location is virtual. Unknown locations cannot anchor relative children.
+            if (!attributes.trimEnd().endsWith('/')) groups.push(location ? target : group);
+            continue;
+        }
+        if (path.extname(decoded) !== '.xcodeproj') continue;
+        if (!target) {
+            complete = false;
+            continue;
+        }
         const reportable = references++ < MAX_PROJECT_REFERENCES;
         if (!reportable) {
             complete = false;

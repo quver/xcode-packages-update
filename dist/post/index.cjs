@@ -19675,7 +19675,7 @@ function safePath(root, target, leaf, allowMissing = false) {
   }
   return current;
 }
-function readRegularText(file, maxBytes) {
+function readRegularText(file, maxBytes, preserveBOM = false) {
   const fd = import_fs2.default.openSync(file, import_fs2.default.constants.O_RDONLY | import_fs2.default.constants.O_NOFOLLOW | import_fs2.default.constants.O_NONBLOCK);
   try {
     const stat2 = import_fs2.default.fstatSync(fd);
@@ -19685,7 +19685,10 @@ function readRegularText(file, maxBytes) {
     let length = 0;
     while (length < buffer.length) {
       const count = import_fs2.default.readSync(fd, buffer, length, buffer.length - length, null);
-      if (count === 0) return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length));
+      if (count === 0)
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(
+          buffer.subarray(0, length)
+        );
       length += count;
     }
     throw new Error("File grew during the read.");
