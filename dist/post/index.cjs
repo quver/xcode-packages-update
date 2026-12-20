@@ -19633,7 +19633,7 @@ function getState(name) {
   return process.env[`STATE_${name}`] || "";
 }
 
-// src/post.ts
+// src/lockfile-recovery.ts
 var import_fs4 = __toESM(require("fs"), 1);
 var import_path3 = __toESM(require("path"), 1);
 
@@ -19795,10 +19795,21 @@ function removeOwnedDirectory(owned) {
   if (directory) import_fs3.default.rmSync(directory, { recursive: true, force: true });
 }
 
-// src/post.ts
+// src/lockfile-recovery.ts
+var SCRATCH = "scratch_directory";
+var SNAPSHOT = "snapshot_directory";
+var WORKSPACE = "workspace_root";
+var LOCKFILE = "package_resolved_path";
+function savedDirectory(key) {
+  const value = getState(key);
+  if (value) return JSON.parse(value);
+}
+function snapshotFile(directory) {
+  return import_path3.default.join(directory, "Package.resolved");
+}
 function restoreLockfile(backup) {
-  const root = getState("workspace_root");
-  const destination = safePath(root, getState("package_resolved_path"), "file", true);
+  const root = getState(WORKSPACE);
+  const destination = safePath(root, getState(LOCKFILE), "file", true);
   if (!statIfPresent(destination)) {
     safePath(root, import_path3.default.dirname(destination), "directory");
     try {
@@ -19813,18 +19824,23 @@ function restoreLockfile(backup) {
 function restoreSnapshot(snapshot) {
   const directory = existingOwnedDirectory(snapshot);
   if (!directory) return;
-  const backup = safePath(directory, import_path3.default.join(directory, "Package.resolved"), "file", true);
+  const backup = safePath(directory, snapshotFile(directory), "file", true);
   if (statIfPresent(backup)) restoreLockfile(backup);
   removeOwnedDirectory(snapshot);
 }
-async function run() {
-  const scratch = getState("scratch_directory");
-  const snapshot = getState("snapshot_directory");
+function recoverLockfile() {
   try {
-    if (scratch) removeOwnedDirectory(JSON.parse(scratch));
+    const scratch = savedDirectory(SCRATCH);
+    if (scratch) removeOwnedDirectory(scratch);
   } finally {
-    if (snapshot) restoreSnapshot(JSON.parse(snapshot));
+    const snapshot = savedDirectory(SNAPSHOT);
+    if (snapshot) restoreSnapshot(snapshot);
   }
+}
+
+// src/post.ts
+async function run() {
+  recoverLockfile();
 }
 
 // src/post.entry.ts
