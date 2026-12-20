@@ -1,4 +1,5 @@
 import type { ComparedPin, CompareResult, PackageInfo } from './packages.js';
+import type { PackageCheck, UpdateCheck } from './report-git.js';
 import type { DependencyGraph } from './report-graph.js';
 import { parseRepositoryUrl, redactRepositoryUrl } from './repository-url.js';
 
@@ -61,9 +62,13 @@ function versionCell(pin: ComparedPin): string {
     return escapeHtml((pin.after ?? pin.before).version);
 }
 
-function latestCell(identity: string, latest: Map<string, string>): string {
-    const version = latest.get(identity);
+function latestCell(version: string | undefined): string {
     return version ? `<code>${escapeHtml(version)}</code>` : '—';
+}
+
+function checkCell(result: PackageCheck): string {
+    if (result.status === 'skipped') return `Skipped: ${escapeHtml(result.reason)}`;
+    return result.status === 'newer' ? 'Newer tag available' : 'No newer tag';
 }
 
 function urlCell(identity: string, currentUrl: string | undefined): string {
@@ -95,41 +100,49 @@ ${rows.join('\n')}
 
 interface HtmlReportOptions {
     offline?: boolean;
+    check?: UpdateCheck;
+}
+
+function reportStatus(compare: CompareResult, { offline, check }: HtmlReportOptions): string {
+    if (offline) return '<span>Offline report from Package.resolved. Updates were not checked.</span>';
+    if (check) {
+        return `<span>Checked ${check.latest.size} of ${check.packages.size} packages for newer stable tags. Project compatibility was not checked.</span>`;
+    }
+    const { added, removed, updated } = compare.counts;
+    return `<span>✨ Added: ${added}</span>
+  <span>🗑 Removed: ${removed}</span>
+  <span>⬆ Updated: ${updated}</span>`;
 }
 
 export function generateHtmlReport(
     compare: CompareResult,
     devPackages: Set<string> = new Set(),
-    latest: Map<string, string> = new Map(),
+    latest?: ReadonlyMap<string, string>,
     graph?: DependencyGraph,
     options: HtmlReportOptions = {}
 ): string {
-    const { offline } = options;
+    const { offline, check } = options;
+    const tags = check?.latest ?? latest;
     const rows = [...compare.packages.keys()]
         .sort()
         .map((identity) => {
             const pin = compare.packages.get(identity)!;
+            const status = check ? checkCell(check.packages.get(identity)!) : changeBadge(pin.status);
 
             return [
                 `<tr${rowClass(pin.status)}>`,
                 `  <td>${urlCell(identity, pin.after?.url)}</td>`,
                 `  <td><code>${versionCell(pin)}</code></td>`,
-                offline ? '' : `  <td>${latestCell(identity, latest)}</td>`,
+                offline ? '' : `  <td>${latestCell(tags?.get(identity))}</td>`,
                 `  <td>${typeBadge(identity, devPackages)}</td>`,
-                offline ? '' : `  <td>${changeBadge(pin.status)}</td>`,
+                offline ? '' : `  <td>${status}</td>`,
                 `</tr>`
             ].join('\n');
         })
         .join('\n');
 
     const total = compare.packages.size;
-    const { added, removed, updated } = compare.counts;
     const generated = new Date().toUTCString();
-    const changes = offline
-        ? '<span>Offline report from Package.resolved. Updates were not checked.</span>'
-        : `<span>✨ Added: ${added}</span>
-  <span>🗑 Removed: ${removed}</span>
-  <span>⬆ Updated: ${updated}</span>`;
 
     const graphSection = graph ? renderGraph(graph, compare.current) : '';
 
@@ -146,7 +159,7 @@ export function generateHtmlReport(
 <h1>Swift Package Dependencies</h1>
 <div class="meta">
   <span>📦 Total: ${total}</span>
-  ${changes}
+  ${reportStatus(compare, options)}
   <span>🕒 ${escapeHtml(generated)}</span>
 </div>
 <table>
@@ -156,7 +169,7 @@ export function generateHtmlReport(
     <th>Version</th>
     ${offline ? '' : '<th>Latest available</th>'}
     <th>Type</th>
-    ${offline ? '' : '<th>Change</th>'}
+    ${offline ? '' : `<th>${check ? 'Release check' : 'Change'}</th>`}
   </tr>
 </thead>
 <tbody>

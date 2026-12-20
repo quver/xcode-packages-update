@@ -1,9 +1,9 @@
 name: Xcode Packages Update
-description: Update Swift packages with Xcode or report on the current Package.resolved offline.
+description: Update Swift packages with Xcode, check for newer Git tags or report on Package.resolved offline.
 
 inputs:
   mode:
-    description: Use update to resolve dependencies with Xcode or report to read the current Package.resolved offline.
+    description: Use update to resolve dependencies with Xcode, check to look for newer stable Git tags or report to read the current Package.resolved offline.
     required: false
     default: update
   project_file:
@@ -24,6 +24,7 @@ inputs:
       Optional path where the HTML dependency report will be written.
       The report lists each package, repository URL, installed version and dependency type.
       Update mode also shows changes and available releases.
+      Check mode shows the latest stable tags and reasons for skipped packages.
       The path must be inside the checkout or RUNNER_TEMP. Parent directories are created automatically.
     required: false
   sbom_path:
@@ -42,9 +43,13 @@ inputs:
 
 outputs:
   dependenciesChanged:
-    description: 'true if a package was added, removed or changed version, branch, revision, repository or source kind. Always false in report mode.'
+    description: 'true if a package was added, removed or changed version, branch, revision, repository or source kind. Always false in check and report modes.'
+  updatesAvailable:
+    description: 'Check mode only. true if a newer stable tag was found, false if a complete check found none, unknown otherwise.'
+  checkComplete:
+    description: 'Check mode only. true if every package could be compared with its highest stable Git tag, false otherwise.'
   summary:
-    description: 'Human-readable list of changes in update mode or package count in report mode'
+    description: 'List of changes in update mode, newer tags and skipped packages in check mode or a package count in report mode.'
   html_report_path:
     description: 'Path to the generated HTML dependency report (only set when html_report_path input is provided)'
   sbom_path:
