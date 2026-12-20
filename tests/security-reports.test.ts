@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { comparePackages, type PackageInfo } from '../src/packages.js';
 import { generateHtmlReport } from '../src/report-html.js';
-import { buildDependencyGraph, detectDevPackages, scanSelectedProjects } from '../src/report-graph.js';
+import { buildDependencyGraph, classifyHtmlPackages, scanSelectedProjects } from '../src/report-graph.js';
 import { repositoryGraphKey } from '../src/repository-url.js';
 
 const repository = (name: string) => `https://packages.example/community/${name}.git`;
@@ -73,8 +73,12 @@ describe('scoped, offline dependency reports', () => {
         return new Map(names.map((name) => [name, info(repository(name))]));
     }
 
+    function scanProjects(...projects: string[]) {
+        return scanSelectedProjects(root, { projects, complete: true });
+    }
+
     function edges(packages = graphPackages('parent', 'child')) {
-        return buildDependencyGraph(packages, scanSelectedProjects(root, []), checkouts)?.edges;
+        return buildDependencyGraph(packages, classifyHtmlPackages(packages, scanProjects()), checkouts)?.edges;
     }
 
     beforeEach(() => {
@@ -93,12 +97,14 @@ describe('scoped, offline dependency reports', () => {
         const packages = graphPackages('test-helpers', 'ui-helpers', 'application-kit', 'unused-kit');
         packages.set('registry', info(''));
 
-        const scan = scanSelectedProjects(root, [testProject, appProject, uiProject, appTests]);
-        expect(detectDevPackages(packages, scan)).toEqual(new Set(['test-helpers', 'ui-helpers']));
-        expect(buildDependencyGraph(packages, scan, checkouts)?.direct).toEqual(
+        const scan = scanProjects(testProject, appProject, uiProject, appTests);
+        const classification = classifyHtmlPackages(packages, scan);
+        expect(classification.development).toEqual(new Set(['test-helpers', 'ui-helpers']));
+        expect(buildDependencyGraph(packages, classification, checkouts)?.direct).toEqual(
             new Set(['test-helpers', 'application-kit', 'ui-helpers'])
         );
-        expect(buildDependencyGraph(new Map(), scan, checkouts)).toBeUndefined();
+        const empty = new Map<string, PackageInfo>();
+        expect(buildDependencyGraph(empty, classifyHtmlPackages(empty, scan), checkouts)).toBeUndefined();
     });
 
     test('ignores linked and oversized project metadata', () => {
@@ -110,7 +116,8 @@ describe('scoped, offline dependency reports', () => {
         fs.truncateSync(path.join(oversized, 'project.pbxproj'), 3 * 1024 * 1024);
         const packages = new Map([['library', info(repository('library'))]]);
 
-        const graph = buildDependencyGraph(packages, scanSelectedProjects(root, [linked, oversized]), checkouts);
+        const classification = classifyHtmlPackages(packages, scanProjects(linked, oversized));
+        const graph = buildDependencyGraph(packages, classification, checkouts);
         expect(graph?.direct.size).toBe(0);
     });
 
@@ -150,10 +157,10 @@ describe('scoped, offline dependency reports', () => {
         const valid = project('Valid', 'child', 'com.apple.product-type.bundle.unit-test');
         const broken = path.join(root, 'Broken.xcodeproj');
         write(path.join(broken, 'project.pbxproj'), pbx);
-        const scan = scanSelectedProjects(root, [valid, broken]);
+        const scan = scanProjects(valid, broken);
 
         expect(scan.complete).toBe(false);
-        expect(detectDevPackages(graphPackages('child'), scan)).toEqual(new Set());
+        expect(classifyHtmlPackages(graphPackages('child'), scan).development).toEqual(new Set());
     });
 
     test('accepts a project without package references or targets', () => {
@@ -162,7 +169,7 @@ describe('scoped, offline dependency reports', () => {
             path.join(empty, 'project.pbxproj'),
             '{ rootObject = ROOT; objects = { ROOT = { isa = PBXProject; }; }; }'
         );
-        const { complete, direct } = scanSelectedProjects(root, [empty]);
+        const { complete, direct } = scanProjects(empty);
         expect(complete).toBe(true);
         expect(direct).toEqual(new Set());
     });
@@ -189,11 +196,11 @@ describe('scoped, offline dependency reports', () => {
     };
 }`
         );
-        const scan = scanSelectedProjects(root, [selected]);
+        const scan = scanProjects(selected);
 
         expect(scan.complete).toBe(true);
         expect(scan.direct.size).toBe(1);
-        expect(detectDevPackages(graphPackages('child'), scan)).toEqual(new Set());
+        expect(classifyHtmlPackages(graphPackages('child'), scan).development).toEqual(new Set());
     });
 
     test('stops scanning after the project file limit', () => {
@@ -201,7 +208,7 @@ describe('scoped, offline dependency reports', () => {
         const projects = copiesOfProject(source, 255);
         const last = project('Last', 'parent', 'com.apple.product-type.application');
         const overflow = project('Overflow', 'overflow', 'com.apple.product-type.application');
-        const scan = scanSelectedProjects(root, [...projects, last, overflow]);
+        const scan = scanProjects(...projects, last, overflow);
         expect(scan.complete).toBe(false);
         expect(scan.direct).toEqual(
             new Set([repositoryGraphKey(repository('child')), repositoryGraphKey(repository('parent'))])
@@ -217,7 +224,7 @@ describe('scoped, offline dependency reports', () => {
         }
         const projects = copiesOfProject(regular, 3);
         const overflow = project('Overflow', 'overflow', 'com.apple.product-type.application');
-        const scan = scanSelectedProjects(root, [...projects, last, overflow]);
+        const scan = scanProjects(...projects, last, overflow);
         expect(scan.complete).toBe(false);
         expect(scan.direct).toEqual(
             new Set([repositoryGraphKey(repository('child')), repositoryGraphKey(repository('parent'))])
@@ -307,12 +314,16 @@ let package = Package(name: "Parent", dependencies: [
     test('does not assign repositories that match multiple pins or no pins to a direct node', () => {
         const referenced = project('Main', 'parent', 'com.apple.product-type.application');
         const unmatched = project('Other', 'not-resolved', 'com.apple.product-type.application');
-        const scan = scanSelectedProjects(root, [referenced, unmatched]);
+        const scan = scanProjects(referenced, unmatched);
         const packages = graphPackages('parent', 'child');
         packages.set('other-parent', info(repository('parent')));
         workspaceState([dependency('parent')]);
         checkout('parent', childCall);
-        expect(buildDependencyGraph(packages, scan, checkouts)).toEqual({ direct: new Set(), edges: new Map() });
+        const classification = classifyHtmlPackages(packages, scan);
+        expect(buildDependencyGraph(packages, classification, checkouts)).toEqual({
+            direct: new Set(),
+            edges: new Map()
+        });
     });
 
     test.each([

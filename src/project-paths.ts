@@ -77,6 +77,11 @@ function inspectWorkspace(root: string, workspace: string, scheme?: string) {
     return { projects: [...projects], complete, schemeFound };
 }
 
+export interface ProjectSelection {
+    projects: readonly string[];
+    complete: boolean;
+}
+
 export function selectXcodeContainer(root: string, input: string, scheme?: string) {
     const container = safePath(root, path.resolve(root, input), 'directory');
     const args = scheme === undefined ? ['-project', container] : ['-workspace', container, '-scheme', scheme];
@@ -100,7 +105,7 @@ export function selectXcodeContainer(root: string, input: string, scheme?: strin
     return {
         args,
         lockfile,
-        getProjects: () =>
+        getProjects: (): ProjectSelection =>
             scheme === undefined
                 ? { projects: [container], complete: true }
                 : (discovery ?? inspectWorkspace(root, container))

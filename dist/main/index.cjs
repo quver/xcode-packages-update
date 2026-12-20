@@ -21055,15 +21055,15 @@ function collectProjectReferences(root, scan) {
   }
   return complete;
 }
-function scanSelectedProjects(root, projectFiles) {
+function scanSelectedProjects(root, { projects, complete }) {
   const scan = {
     direct: /* @__PURE__ */ new Set(),
     development: /* @__PURE__ */ new Set(),
     application: /* @__PURE__ */ new Set(),
-    complete: projectFiles.length > 0
+    complete: complete && projects.length > 0
   };
   const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
-  for (const project of new Set(projectFiles)) {
+  for (const project of new Set(projects)) {
     if (budget.files <= 0 || budget.bytes <= 0) {
       scan.complete = false;
       break;
@@ -21074,14 +21074,24 @@ function scanSelectedProjects(root, projectFiles) {
   }
   return scan;
 }
-function detectDevPackages(packages, scan) {
-  const development = /* @__PURE__ */ new Set();
-  if (!scan.complete) return development;
+function classifyHtmlPackages(packages, scan, explicitDevelopment) {
+  const development = new Set(explicitDevelopment);
+  const inferDevelopment = scan.complete && development.size === 0;
+  const sources = /* @__PURE__ */ new Map();
   for (const [identity, { url }] of packages) {
     const source = repositoryGraphKey(url);
-    if (source && scan.development.has(source) && !scan.application.has(source)) development.add(identity);
+    if (!source) continue;
+    if (inferDevelopment && scan.development.has(source) && !scan.application.has(source)) {
+      development.add(identity);
+    }
+    sources.set(source, sources.has(source) ? void 0 : identity);
   }
-  return development;
+  const direct = /* @__PURE__ */ new Set();
+  for (const source of scan.direct) {
+    const identity = sources.get(source);
+    if (identity) direct.add(identity);
+  }
+  return { development, direct, sources };
 }
 function manifestSources(content) {
   const tokens = lex(content, "swift");
@@ -21138,22 +21148,8 @@ function usesOnlyBaseManifest(directory) {
     entries.closeSync();
   }
 }
-function resolvedSources(packages) {
-  const sources = /* @__PURE__ */ new Map();
-  for (const [identity, { url }] of packages) {
-    const source = repositoryGraphKey(url);
-    if (source) sources.set(source, sources.has(source) ? void 0 : identity);
-  }
-  return sources;
-}
-function buildDependencyGraph(packages, scan, checkoutsDir) {
+function buildDependencyGraph(packages, { direct, sources }, checkoutsDir) {
   if (!packages.size) return void 0;
-  const sources = resolvedSources(packages);
-  const direct = /* @__PURE__ */ new Set();
-  for (const source of scan.direct) {
-    const identity = sources.get(source);
-    if (identity) direct.add(identity);
-  }
   const edges = /* @__PURE__ */ new Map();
   const root = import_node_path.default.dirname(checkoutsDir);
   const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
@@ -21563,9 +21559,8 @@ async function run() {
   const diff = comparePackages(before, after);
   if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
   if (html) {
-    const { projects, complete } = getProjects();
-    const scan = scanSelectedProjects(root, projects);
-    const htmlDevPackages = devPackages.size || !complete ? devPackages : detectDevPackages(after, scan);
+    const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
+    const htmlDevPackages = scan.development;
     const latest = await getLatestVersions(after);
     const directory = existingOwnedDirectory(scratch);
     const graph = directory ? buildDependencyGraph(after, scan, import_path6.default.join(directory, "checkouts")) : void 0;

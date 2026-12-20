@@ -7,7 +7,7 @@ import { prepareLockfile } from './lockfile-recovery.js';
 import { comparePackages, getPackagesWithInfo, type ComparedPin, type CompareResult } from './packages.js';
 import { selectXcodeContainer } from './project-paths.js';
 import { getLatestVersions } from './report-git.js';
-import { buildDependencyGraph, detectDevPackages, scanSelectedProjects } from './report-graph.js';
+import { buildDependencyGraph, classifyHtmlPackages, scanSelectedProjects } from './report-graph.js';
 import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
 import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
@@ -202,9 +202,8 @@ export async function run(): Promise<void> {
     const diff = comparePackages(before, after);
     if (sbom) publishReport(sbom, 'sbom_path', generateSbom(after, devPackages));
     if (html) {
-        const { projects, complete } = getProjects();
-        const scan = scanSelectedProjects(root, projects);
-        const htmlDevPackages = devPackages.size || !complete ? devPackages : detectDevPackages(after, scan);
+        const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
+        const htmlDevPackages = scan.development;
         const latest = await getLatestVersions(after);
         const directory = existingOwnedDirectory(scratch);
         const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;

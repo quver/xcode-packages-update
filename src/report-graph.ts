@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PackageInfo } from './packages.js';
+import type { ProjectSelection } from './project-paths.js';
 import { repositoryGraphKey } from './repository-url.js';
 import { readRegularText, safePath } from './safe-files.js';
 
@@ -205,15 +206,15 @@ function collectProjectReferences(root: PbxDictionary, scan: ProjectScan): boole
 }
 
 /** Reads only the projects selected by Xcode or referenced by the selected workspace. */
-export function scanSelectedProjects(root: string, projectFiles: string[]): ProjectScan {
+export function scanSelectedProjects(root: string, { projects, complete }: ProjectSelection): ProjectScan {
     const scan: ProjectScan = {
         direct: new Set(),
         development: new Set(),
         application: new Set(),
-        complete: projectFiles.length > 0
+        complete: complete && projects.length > 0
     };
     const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
-    for (const project of new Set(projectFiles)) {
+    for (const project of new Set(projects)) {
         if (budget.files <= 0 || budget.bytes <= 0) {
             scan.complete = false;
             break;
@@ -225,15 +226,37 @@ export function scanSelectedProjects(root: string, projectFiles: string[]): Proj
     return scan;
 }
 
-/** Returns packages observed only in test targets of the scanned projects, for the HTML report. */
-export function detectDevPackages(packages: ReadonlyMap<string, PackageInfo>, scan: ProjectScan): Set<string> {
-    const development = new Set<string>();
-    if (!scan.complete) return development;
+interface HtmlClassification {
+    development: Set<string>;
+    direct: ReadonlySet<string>;
+    sources: ReadonlyMap<string, string | undefined>;
+}
+
+/** Match each pin once for both the HTML table and the dependency graph. */
+export function classifyHtmlPackages(
+    packages: ReadonlyMap<string, PackageInfo>,
+    scan: ProjectScan,
+    explicitDevelopment?: ReadonlySet<string>
+): HtmlClassification {
+    const development = new Set(explicitDevelopment);
+    const inferDevelopment = scan.complete && development.size === 0;
+    const sources = new Map<string, string | undefined>();
     for (const [identity, { url }] of packages) {
         const source = repositoryGraphKey(url);
-        if (source && scan.development.has(source) && !scan.application.has(source)) development.add(identity);
+        if (!source) continue;
+        // A test-only source can label several pins, but a graph reference must identify one pin.
+        if (inferDevelopment && scan.development.has(source) && !scan.application.has(source)) {
+            development.add(identity);
+        }
+        sources.set(source, sources.has(source) ? undefined : identity);
     }
-    return development;
+
+    const direct = new Set<string>();
+    for (const source of scan.direct) {
+        const identity = sources.get(source);
+        if (identity) direct.add(identity);
+    }
+    return { development, direct, sources };
 }
 
 function manifestSources(content: string): string[] {
@@ -310,15 +333,6 @@ function usesOnlyBaseManifest(directory: string): boolean {
     }
 }
 
-function resolvedSources(packages: ReadonlyMap<string, PackageInfo>): Map<string, string | undefined> {
-    const sources = new Map<string, string | undefined>();
-    for (const [identity, { url }] of packages) {
-        const source = repositoryGraphKey(url);
-        if (source) sources.set(source, sources.has(source) ? undefined : identity);
-    }
-    return sources;
-}
-
 export interface DependencyGraph {
     direct: ReadonlySet<string>;
     edges: ReadonlyMap<string, readonly string[]>;
@@ -327,16 +341,10 @@ export interface DependencyGraph {
 /** Infers relationships from project metadata and manifests bound to this run's resolved sources and revisions. */
 export function buildDependencyGraph(
     packages: ReadonlyMap<string, PackageInfo>,
-    scan: ProjectScan,
+    { direct, sources }: HtmlClassification,
     checkoutsDir: string
 ): DependencyGraph | undefined {
     if (!packages.size) return undefined;
-    const sources = resolvedSources(packages);
-    const direct = new Set<string>();
-    for (const source of scan.direct) {
-        const identity = sources.get(source);
-        if (identity) direct.add(identity);
-    }
     const edges = new Map<string, string[]>();
     const root = path.dirname(checkoutsDir);
     const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
