@@ -427,6 +427,82 @@ describe('report publication', () => {
         expect(JSON.parse(fs.readFileSync(path.join(checkout, 'report.json'), 'utf8')).bomFormat).toBe('CycloneDX');
     });
 
+    const appLocation = 'https://example.test/owner/example.git';
+    const testLocation = 'https://example.test/owner/test-helpers.git';
+
+    function projectWithAppAndTestPackages() {
+        write(
+            path.join(project, 'project.pbxproj'),
+            `{
+    rootObject = PROJECT;
+    objects = {
+        PROJECT = { isa = PBXProject; packageReferences = (APP, HELPERS); targets = (APP_TARGET, TEST_TARGET); };
+        APP = { isa = XCRemoteSwiftPackageReference; repositoryURL = "${appLocation}"; };
+        HELPERS = { isa = XCRemoteSwiftPackageReference; repositoryURL = "${testLocation}"; };
+        APP_TARGET = { isa = PBXNativeTarget; productType = "com.apple.product-type.application"; packageProductDependencies = (APP_PRODUCT); };
+        TEST_TARGET = { isa = PBXNativeTarget; productType = "com.apple.product-type.bundle.unit-test"; packageProductDependencies = (TEST_PRODUCT); };
+        APP_PRODUCT = { isa = XCSwiftPackageProductDependency; package = APP; };
+        TEST_PRODUCT = { isa = XCSwiftPackageProductDependency; package = HELPERS; };
+    };
+}`
+        );
+        const lock = JSON.parse(resolved('1.0.0'));
+        lock.pins.push({ identity: 'test-helpers', location: testLocation, state: { version: '2.0.0' } });
+        return lock;
+    }
+
+    function packageRow(html: string, name: string) {
+        return html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)?.find((row) => row.includes(`>${name}</a>`));
+    }
+
+    test.each([
+        { manual: '', badge: 'App' },
+        { manual: 'test-helpers', badge: 'Development' }
+    ])(
+        'keeps direct highlights and uses only explicit badges with incomplete workspace discovery ($badge)',
+        async ({ manual, badge }) => {
+            const lock = projectWithAppAndTestPackages();
+            const workspace = path.join(checkout, 'App.xcworkspace');
+            lockfile = path.join(workspace, 'xcshareddata', 'swiftpm', 'Package.resolved');
+            write(path.join(project, 'xcshareddata', 'xcschemes', 'App.xcscheme'), '');
+            write(
+                path.join(workspace, 'contents.xcworkspacedata'),
+                '<Workspace><FileRef location="group:MyApp.xcodeproj"/><FileRef location="group:Missing.xcodeproj"/></Workspace>'
+            );
+            inputs.delete('project_file');
+            inputs.set('workspace_file', workspace);
+            inputs.set('scheme', 'App');
+            inputs.set('html_report_path', 'report.html');
+            inputs.set('development_packages', manual);
+            mockExec.mockImplementationOnce(async () => write(lockfile, JSON.stringify(lock)));
+
+            await run();
+
+            const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+            expect(packageRow(html, 'test-helpers')).toContain(badge);
+            expect(html).toContain('<span class="node direct">test-helpers 2.0.0</span>');
+        }
+    );
+
+    test('labels both pins of a test-only source but highlights neither as direct', async () => {
+        const lock = projectWithAppAndTestPackages();
+        lock.pins.push({ identity: 'other-helpers', location: testLocation, state: { version: '3.0.0' } });
+        mockExec.mockImplementationOnce(async () => write(lockfile, JSON.stringify(lock)));
+        inputs.set('html_report_path', 'report.html');
+
+        await run();
+
+        const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+        for (const [name, version] of [
+            ['test-helpers', '2.0.0'],
+            ['other-helpers', '3.0.0']
+        ]) {
+            expect(packageRow(html, name)).toContain('🛠 Development');
+            expect(html).toContain(`<span class="node">${name} ${version}</span>`);
+        }
+        expect(html).toContain('<span class="node direct">example 1.0.0</span>');
+    });
+
     test.each([
         {
             mode: 'automatic classification',
@@ -443,26 +519,8 @@ describe('report publication', () => {
             appScope: 'excluded'
         }
     ])('publishes both reports with $mode', async (classification) => {
-        const appLocation = 'https://example.test/owner/example.git';
-        const testLocation = 'https://example.test/owner/test-helpers.git';
-        write(
-            path.join(project, 'project.pbxproj'),
-            `{
-    rootObject = PROJECT;
-    objects = {
-        PROJECT = { isa = PBXProject; packageReferences = (APP, HELPERS); targets = (APP_TARGET, TEST_TARGET); };
-        APP = { isa = XCRemoteSwiftPackageReference; repositoryURL = "${appLocation}"; };
-        HELPERS = { isa = XCRemoteSwiftPackageReference; repositoryURL = "${testLocation}"; };
-        APP_TARGET = { isa = PBXNativeTarget; productType = "com.apple.product-type.application"; packageProductDependencies = (APP_PRODUCT); };
-        TEST_TARGET = { isa = PBXNativeTarget; productType = "com.apple.product-type.bundle.unit-test"; packageProductDependencies = (TEST_PRODUCT); };
-        APP_PRODUCT = { isa = XCSwiftPackageProductDependency; package = APP; };
-        TEST_PRODUCT = { isa = XCSwiftPackageProductDependency; package = HELPERS; };
-    };
-}`
-        );
+        const lock = projectWithAppAndTestPackages();
         mockExec.mockImplementationOnce(async (_command: string, args: string[]) => {
-            const lock = JSON.parse(resolved('1.0.0'));
-            lock.pins.push({ identity: 'test-helpers', location: testLocation, state: { version: '2.0.0' } });
             write(lockfile, JSON.stringify(lock));
             const scratch = args.at(-1)!;
             write(
@@ -497,11 +555,10 @@ let package = Package(name: "Example", dependencies: [.package(url: "${testLocat
         await run();
 
         const html = fs.readFileSync(path.join(checkout, 'artifacts', 'deps.html'), 'utf8');
-        const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g) ?? [];
-        const appRow = rows.find((row) => row.includes('>example</a>'));
+        const appRow = packageRow(html, 'example');
         expect(appRow).toContain(classification.appBadge);
         expect(appRow).toContain('<td><code>1.2.0</code></td>');
-        expect(rows.find((row) => row.includes('>test-helpers</a>'))).toContain(classification.testBadge);
+        expect(packageRow(html, 'test-helpers')).toContain(classification.testBadge);
         expect(html).toMatch(/example 1\.0\.0<\/span> .*aria-label="depends on".*test-helpers 2\.0\.0/);
         const { components } = JSON.parse(fs.readFileSync(sbomPath, 'utf8'));
         expect(components).toMatchObject([
