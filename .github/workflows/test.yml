@@ -29,6 +29,38 @@ jobs:
 
       - run: bash tests/release-workflows.sh
 
+      - name: Report on a project without Xcode
+        id: project
+        uses: ./
+        with:
+          mode: report
+          project_file: tests/fixtures/TestApp/TestApp.xcodeproj
+          html_report_path: reports/project.html
+          sbom_path: reports/project.json
+
+      - name: Report on a workspace without Xcode
+        id: workspace
+        uses: ./
+        with:
+          mode: report
+          workspace_file: tests/fixtures/TestWorkspce/TestWorkspace.xcworkspace
+          scheme: TestWorkspce
+          html_report_path: reports/workspace.html
+          sbom_path: reports/workspace.json
+
+      - name: Verify offline reports and unchanged fixtures
+        env:
+          PROJECT_CHANGED: ${{ steps.project.outputs.dependenciesChanged }}
+          WORKSPACE_CHANGED: ${{ steps.workspace.outputs.dependenciesChanged }}
+        run: |
+          test "$PROJECT_CHANGED" = false
+          test "$WORKSPACE_CHANGED" = false
+          for report in project workspace; do
+            grep -q 'swift-algorithms' "reports/$report.html"
+            jq -e 'any(.components[]; .name == "swift-algorithms" and .version == "1.0.0")' "reports/$report.json"
+          done
+          test -z "$(git status --porcelain -- tests/fixtures)"
+
       - name: Save coverage report
         id: coverage-report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

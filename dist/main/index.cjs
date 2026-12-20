@@ -21276,22 +21276,26 @@ function renderGraph(graph, packages) {
 ${rows.join("\n")}
 </ul>`;
 }
-function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), graph) {
+function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), latest = /* @__PURE__ */ new Map(), graph, options = {}) {
+  const { offline } = options;
   const rows = [...compare.packages.keys()].sort().map((identity) => {
     const pin = compare.packages.get(identity);
     return [
       `<tr${rowClass(pin.status)}>`,
       `  <td>${urlCell(identity, pin.after?.url)}</td>`,
       `  <td><code>${versionCell(pin)}</code></td>`,
-      `  <td>${latestCell(identity, latest)}</td>`,
+      offline ? "" : `  <td>${latestCell(identity, latest)}</td>`,
       `  <td>${typeBadge(identity, devPackages)}</td>`,
-      `  <td>${changeBadge(pin.status)}</td>`,
+      offline ? "" : `  <td>${changeBadge(pin.status)}</td>`,
       `</tr>`
     ].join("\n");
   }).join("\n");
   const total = compare.packages.size;
   const { added, removed, updated } = compare.counts;
   const generated = (/* @__PURE__ */ new Date()).toUTCString();
+  const changes = offline ? "<span>Offline report from Package.resolved. Updates were not checked.</span>" : `<span>\u2728 Added: ${added}</span>
+  <span>\u{1F5D1} Removed: ${removed}</span>
+  <span>\u2B06 Updated: ${updated}</span>`;
   const graphSection = graph ? renderGraph(graph, compare.current) : "";
   return `<!DOCTYPE html>
 <html lang="en">
@@ -21306,9 +21310,7 @@ function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), la
 <h1>Swift Package Dependencies</h1>
 <div class="meta">
   <span>\u{1F4E6} Total: ${total}</span>
-  <span>\u2728 Added: ${added}</span>
-  <span>\u{1F5D1} Removed: ${removed}</span>
-  <span>\u2B06 Updated: ${updated}</span>
+  ${changes}
   <span>\u{1F552} ${escapeHtml(generated)}</span>
 </div>
 <table>
@@ -21316,9 +21318,9 @@ function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), la
   <tr>
     <th>Package</th>
     <th>Version</th>
-    <th>Latest available</th>
+    ${offline ? "" : "<th>Latest available</th>"}
     <th>Type</th>
-    <th>Change</th>
+    ${offline ? "" : "<th>Change</th>"}
   </tr>
 </thead>
 <tbody>
@@ -21397,6 +21399,7 @@ function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
 
 // src/main.ts
 var COMMAND_FILE_VARIABLES = ["GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"];
+var XCODE_METADATA = /\.(?:pbxproj|xcproj|xcworkspacedata|xcscheme|xcconfig|xcsettings)$/;
 function reportOutput(input, workspace, runnerTemp) {
   if (!input) return;
   const file = import_path6.default.resolve(workspace, input);
@@ -21428,6 +21431,10 @@ function validateDistinctOutputs(outputs, lockfile) {
     const destination = output.file.toLowerCase();
     if (destinations.has(destination)) {
       throw new Error("Each report needs its own path separate from Package.resolved and runner command files.");
+    }
+    const parts = import_path6.default.relative(output.root, output.file).toLowerCase().split(import_path6.default.sep);
+    if (parts.some((part) => part === "package.resolved" || XCODE_METADATA.test(part))) {
+      throw new Error("Report paths must be separate from Xcode configuration and lockfiles.");
     }
     destinations.add(destination);
   }
@@ -21505,7 +21512,29 @@ function xcodeLogger() {
     }
   };
 }
+async function resolvePackages(args, scratchDirectory) {
+  const stdout = xcodeLogger();
+  const stderr = xcodeLogger();
+  try {
+    await exec(
+      "xcodebuild",
+      [
+        ...args,
+        "-resolvePackageDependencies",
+        "-disablePackageRepositoryCache",
+        "-clonedSourcePackagesDirPath",
+        scratchDirectory
+      ],
+      { silent: true, listeners: { stdout: stdout.write, stderr: stderr.write } }
+    );
+  } finally {
+    stdout.finish();
+    stderr.finish();
+  }
+}
 async function run() {
+  const mode = getInput("mode") || "update";
+  if (mode !== "update" && mode !== "report") throw new Error("mode must be update or report.");
   const projectInput = getInput("project_file");
   const workspaceInput = getInput("workspace_file");
   const scheme = getInput("scheme");
@@ -21531,42 +21560,29 @@ async function run() {
   const sbom = reportOutput(getInput("sbom_path"), root, runnerTemp);
   if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
   const devPackages = parseDevPackages(getInput("development_packages"));
-  const { before, scratch, finishResolution } = prepareLockfile(
-    root,
-    packageResolved,
-    getInput("temporary_packages_dir_path"),
-    runnerTemp
-  );
-  const stdout = xcodeLogger();
-  const stderr = xcodeLogger();
-  try {
-    await exec(
-      "xcodebuild",
-      [
-        ...args,
-        "-resolvePackageDependencies",
-        "-disablePackageRepositoryCache",
-        "-clonedSourcePackagesDirPath",
-        scratch.directory
-      ],
-      { silent: true, listeners: { stdout: stdout.write, stderr: stderr.write } }
-    );
-  } finally {
-    stdout.finish();
-    stderr.finish();
-  }
+  const update = mode === "update" ? prepareLockfile(root, packageResolved, getInput("temporary_packages_dir_path"), runnerTemp) : void 0;
+  if (update) await resolvePackages(args, update.scratch.directory);
   const after = getPackagesWithInfo(safePath(root, packageResolved, "file"));
-  const diff = comparePackages(before, after);
+  const diff = update && comparePackages(update.before, after);
   if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
   if (html) {
     const scan = classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages);
-    const htmlDevPackages = scan.development;
-    const latest = await getLatestVersions(after);
-    const directory = existingOwnedDirectory(scratch);
+    const latest = update ? await getLatestVersions(after) : void 0;
+    const directory = update && existingOwnedDirectory(update.scratch);
     const graph = directory ? buildDependencyGraph(after, scan, import_path6.default.join(directory, "checkouts")) : void 0;
-    publishReport(html, "html_report_path", generateHtmlReport(diff, htmlDevPackages, latest, graph));
+    const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {
+      offline: mode === "report"
+    });
+    publishReport(html, "html_report_path", content);
   }
-  finishResolution();
+  update?.finishResolution();
+  if (!diff) {
+    const summary2 = `Offline report from Package.resolved (${after.size} package${after.size === 1 ? "" : "s"}). Updates were not checked.`;
+    info(summary2);
+    setOutput("dependenciesChanged", "false");
+    setOutput("summary", summary2);
+    return;
+  }
   const lines = summarizeChanges(diff);
   info(diff.changeCount ? "Dependencies changed:" : "Dependencies up to date");
   for (const line of lines) info(`[dependencies] ${logText(line)}`);

@@ -93,12 +93,18 @@ ${rows.join('\n')}
 </ul>`;
 }
 
+interface HtmlReportOptions {
+    offline?: boolean;
+}
+
 export function generateHtmlReport(
     compare: CompareResult,
     devPackages: Set<string> = new Set(),
     latest: Map<string, string> = new Map(),
-    graph?: DependencyGraph
+    graph?: DependencyGraph,
+    options: HtmlReportOptions = {}
 ): string {
+    const { offline } = options;
     const rows = [...compare.packages.keys()]
         .sort()
         .map((identity) => {
@@ -108,9 +114,9 @@ export function generateHtmlReport(
                 `<tr${rowClass(pin.status)}>`,
                 `  <td>${urlCell(identity, pin.after?.url)}</td>`,
                 `  <td><code>${versionCell(pin)}</code></td>`,
-                `  <td>${latestCell(identity, latest)}</td>`,
+                offline ? '' : `  <td>${latestCell(identity, latest)}</td>`,
                 `  <td>${typeBadge(identity, devPackages)}</td>`,
-                `  <td>${changeBadge(pin.status)}</td>`,
+                offline ? '' : `  <td>${changeBadge(pin.status)}</td>`,
                 `</tr>`
             ].join('\n');
         })
@@ -119,6 +125,11 @@ export function generateHtmlReport(
     const total = compare.packages.size;
     const { added, removed, updated } = compare.counts;
     const generated = new Date().toUTCString();
+    const changes = offline
+        ? '<span>Offline report from Package.resolved. Updates were not checked.</span>'
+        : `<span>✨ Added: ${added}</span>
+  <span>🗑 Removed: ${removed}</span>
+  <span>⬆ Updated: ${updated}</span>`;
 
     const graphSection = graph ? renderGraph(graph, compare.current) : '';
 
@@ -135,9 +146,7 @@ export function generateHtmlReport(
 <h1>Swift Package Dependencies</h1>
 <div class="meta">
   <span>📦 Total: ${total}</span>
-  <span>✨ Added: ${added}</span>
-  <span>🗑 Removed: ${removed}</span>
-  <span>⬆ Updated: ${updated}</span>
+  ${changes}
   <span>🕒 ${escapeHtml(generated)}</span>
 </div>
 <table>
@@ -145,9 +154,9 @@ export function generateHtmlReport(
   <tr>
     <th>Package</th>
     <th>Version</th>
-    <th>Latest available</th>
+    ${offline ? '' : '<th>Latest available</th>'}
     <th>Type</th>
-    <th>Change</th>
+    ${offline ? '' : '<th>Change</th>'}
   </tr>
 </thead>
 <tbody>

@@ -305,6 +305,17 @@ describe('dependency resolution', () => {
 });
 
 describe('input validation', () => {
+    test('rejects unknown modes before reading or moving the lockfile', async () => {
+        inputs.set('mode', 'reprot');
+        inputs.set('html_report_path', 'report.html');
+        write(lockfile, 'invalid');
+        await expect(run()).rejects.toThrow('mode');
+        expect(mockExec).not.toHaveBeenCalled();
+        expect(state.size).toBe(0);
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe('invalid');
+        expect(fs.existsSync(path.join(checkout, 'report.html'))).toBe(false);
+    });
+
     test('requires exactly one project or workspace', async () => {
         inputs.delete('project_file');
         await expect(run()).rejects.toThrow('must be provided');
@@ -455,6 +466,146 @@ describe('report publication', () => {
         return html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)?.find((row) => row.includes(`>${name}</a>`));
     }
 
+    describe('offline reports', () => {
+        beforeEach(() => {
+            inputs.set('mode', 'report');
+        });
+
+        afterEach(() => {
+            expect(mockExec).not.toHaveBeenCalled();
+            expect(mockLatest).not.toHaveBeenCalled();
+            expect(state.size).toBe(0);
+        });
+
+        test('reports the existing pins without checking updates or changing the project', async () => {
+            const original = JSON.stringify(projectWithAppAndTestPackages());
+            write(lockfile, original);
+            inputs.set('html_report_path', 'reports/deps.html');
+            inputs.set('sbom_path', path.join(runner, 'sbom.json'));
+            await run();
+            await post();
+
+            expect(outputs.get('dependenciesChanged')).toBe('false');
+            expect(outputs.get('summary')).toBe(
+                'Offline report from Package.resolved (2 packages). Updates were not checked.'
+            );
+            expect(outputs.get('html_report_path')).toBe('reports/deps.html');
+            expect(outputs.get('sbom_path')).toBe(path.join(runner, 'sbom.json'));
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+            expect(fs.readdirSync(checkout).sort()).toEqual(['MyApp.xcodeproj', 'reports']);
+            expect(fs.readdirSync(runner)).toEqual(['sbom.json']);
+            const html = fs.readFileSync(path.join(checkout, 'reports/deps.html'), 'utf8');
+            expect(html).toContain('Updates were not checked.');
+            expect(html).toContain('Total: 2');
+            expect(html).not.toMatch(/Dependency graph|Latest available|<th>Change<|Added:|Updated:|Removed:/);
+            expect(packageRow(html, 'example')).toContain('<code>1.0.0</code>');
+            expect(packageRow(html, 'test-helpers')).toContain('Development');
+            expect(JSON.parse(fs.readFileSync(path.join(runner, 'sbom.json'), 'utf8')).components).toMatchObject([
+                { name: 'example', scope: 'required' },
+                { name: 'test-helpers', scope: 'required' }
+            ]);
+        });
+
+        function useWorkspace() {
+            const workspace = path.join(checkout, 'App.xcworkspace');
+            const workspaceLock = path.join(workspace, 'xcshareddata', 'swiftpm', 'Package.resolved');
+            write(workspaceLock, resolved('2.0.0'));
+            write(path.join(workspace, 'xcshareddata', 'xcschemes', 'App.xcscheme'), '');
+            write(
+                path.join(workspace, 'contents.xcworkspacedata'),
+                '<Workspace><FileRef location="group:MyApp.xcodeproj"/></Workspace>'
+            );
+            inputs.delete('project_file');
+            inputs.set('workspace_file', workspace);
+            inputs.set('scheme', 'App');
+            return workspaceLock;
+        }
+
+        test('reads the workspace lockfile and applies explicit SBOM exclusions', async () => {
+            const workspaceLock = useWorkspace();
+            inputs.set('development_packages', 'Example');
+            inputs.set('sbom_path', 'sbom.json');
+            await run();
+
+            expect(JSON.parse(fs.readFileSync(path.join(checkout, 'sbom.json'), 'utf8')).components).toMatchObject([
+                { name: 'example', version: '2.0.0', scope: 'excluded' }
+            ]);
+            expect(outputs.has('html_report_path')).toBe(false);
+            expect(outputs.get('summary')).toContain('1 package)');
+            expect(fs.readFileSync(workspaceLock, 'utf8')).toBe(resolved('2.0.0'));
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe(resolved('1.0.0'));
+        });
+
+        test('allows reports when the runner directory has an Xcode-like name', async () => {
+            const directory = path.join(runner, 'job.xcconfig');
+            fs.mkdirSync(directory);
+            vi.stubEnv('RUNNER_TEMP', directory);
+            const file = path.join(directory, 'report.html');
+            inputs.set('html_report_path', file);
+
+            await run();
+
+            expect(outputs.get('html_report_path')).toBe(file);
+            expect(fs.readFileSync(file, 'utf8')).toContain('Updates were not checked.');
+        });
+
+        test('provides a summary even without report paths', async () => {
+            write(lockfile, JSON.stringify({ pins: [] }));
+            await run();
+            expect(outputs.get('summary')).toContain('0 packages');
+            expect(outputs.has('html_report_path')).toBe(false);
+            expect(outputs.has('sbom_path')).toBe(false);
+        });
+
+        test('requires an existing, regular and valid lockfile before writing reports', async () => {
+            inputs.set('sbom_path', 'sbom.json');
+            write(lockfile, 'invalid');
+            await expect(run()).rejects.toThrow('invalid format');
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe('invalid');
+            fs.unlinkSync(lockfile);
+            await expect(run()).rejects.toThrow();
+            fs.symlinkSync(path.join(runner, 'external'), lockfile);
+            await expect(run()).rejects.toThrow('symbolic links');
+            expect(outputs.size).toBe(0);
+            expect(fs.existsSync(path.join(checkout, 'sbom.json'))).toBe(false);
+        });
+
+        test.each([
+            'MyApp.xcodeproj/project.pbxproj',
+            'MyApp.xcodeproj/project.xcproj',
+            'Config/Release.xcconfig',
+            'App.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings',
+            'App.xcworkspace/contents.xcworkspacedata',
+            'App.xcworkspace/xcshareddata/xcschemes/App.xcscheme',
+            'MyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
+        ])('protects Xcode input %s before publishing either report', async (relative) => {
+            useWorkspace();
+            const file = path.join(checkout, relative);
+            if (!fs.existsSync(file)) write(file, 'original');
+            const before = fs.readFileSync(file, 'utf8');
+            inputs.set('sbom_path', 'sbom.json');
+            inputs.set('html_report_path', relative);
+            await expect(run()).rejects.toThrow('Xcode');
+            expect(fs.readFileSync(file, 'utf8')).toBe(before);
+            expect(fs.existsSync(path.join(checkout, 'sbom.json'))).toBe(false);
+            expect(outputs.size).toBe(0);
+        });
+
+        test('protects the active lockfile, runner files and linked output paths', async () => {
+            const commandFile = path.join(runner, 'outputs');
+            vi.stubEnv('GITHUB_OUTPUT', commandFile);
+            inputs.set('html_report_path', commandFile);
+            await expect(run()).rejects.toThrow('runner command files');
+            inputs.set('html_report_path', lockfile);
+            await expect(run()).rejects.toThrow('Package.resolved');
+            fs.symlinkSync(commandFile, path.join(checkout, 'report.html'));
+            inputs.set('html_report_path', 'report.html');
+            await expect(run()).rejects.toThrow('symbolic links');
+            expect(fs.readFileSync(lockfile, 'utf8')).toBe(resolved('1.0.0'));
+            expect(fs.existsSync(commandFile)).toBe(false);
+        });
+    });
+
     test.each([
         { manual: '', badge: 'App' },
         { manual: 'test-helpers', badge: 'Development' }
@@ -584,6 +735,7 @@ let package = Package(name: "Example", dependencies: [.package(url: "${testLocat
     });
 
     test('still publishes the HTML report when Xcode leaves no checkout directory', async () => {
+        inputs.set('mode', 'update');
         inputs.set('html_report_path', 'report.html');
         mockExec.mockImplementationOnce(async (_command: string, args: string[]) => {
             fs.rmdirSync(args.at(-1)!);
