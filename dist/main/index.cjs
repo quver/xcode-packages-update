@@ -1068,14 +1068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path10 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path11 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path10 && path10[0] !== "/") {
-          path10 = `/${path10}`;
+        if (path11 && path11[0] !== "/") {
+          path11 = `/${path11}`;
         }
-        return new URL(`${origin}${path10}`);
+        return new URL(`${origin}${path11}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -1526,39 +1526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path10, origin }
+          request: { method, path: path11, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path10);
+        debuglog("sending request to %s %s/%s", method, origin, path11);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path10, origin },
+          request: { method, path: path11, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path10,
+          path11,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path10, origin }
+          request: { method, path: path11, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path10);
+        debuglog("trailers received from %s %s/%s", method, origin, path11);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path10, origin },
+          request: { method, path: path11, origin },
           error: error2
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path10,
+          path11,
           error2.message
         );
       });
@@ -1607,9 +1607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path10, origin }
+            request: { method, path: path11, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path10);
+          debuglog("sending request to %s %s/%s", method, origin, path11);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -1672,7 +1672,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path10,
+        path: path11,
         method,
         body,
         headers,
@@ -1687,11 +1687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path10 !== "string") {
+        if (typeof path11 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path10[0] !== "/" && !(path10.startsWith("http://") || path10.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path11[0] !== "/" && !(path11.startsWith("http://") || path11.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path10)) {
+        } else if (invalidPathRegex.test(path11)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -1757,7 +1757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path10, query) : path10;
+        this.path = query ? buildURL(path11, query) : path11;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -6462,7 +6462,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path10, host, upgrade, blocking, reset } = request;
+      const { method, path: path11, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -6543,7 +6543,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path10} HTTP/1.1\r
+      let header = `${method} ${path11} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -7072,7 +7072,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path10, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path11, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -7169,7 +7169,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path10;
+      headers[HTTP2_HEADER_PATH] = path11;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -7522,10 +7522,10 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path10 = search ? `${pathname}${search}` : pathname;
+        const path11 = search ? `${pathname}${search}` : pathname;
         const crossOrigin = !this.opts.origin || new URL(this.opts.origin).origin !== origin;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, crossOrigin);
-        this.opts.path = path10;
+        this.opts.path = path11;
         if (crossOrigin && this.opts.servername != null) {
           this.opts.servername = null;
         }
@@ -8767,10 +8767,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path10 = "/",
+          path: path11 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path10;
+        opts.path = origin + path11;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -10752,20 +10752,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path10) {
-      if (typeof path10 !== "string") {
-        return path10;
+    function safeUrl(path11) {
+      if (typeof path11 !== "string") {
+        return path11;
       }
-      const pathSegments = path10.split("?");
+      const pathSegments = path11.split("?");
       if (pathSegments.length !== 2) {
-        return path10;
+        return path11;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path10, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path10);
+    function matchKey(mockDispatch2, { path: path11, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path11);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -10787,7 +10787,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path10 }) => matchValue(safeUrl(path10), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path11 }) => matchValue(safeUrl(path11), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -10825,9 +10825,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path10, method, body, headers, query } = opts;
+      const { path: path11, method, body, headers, query } = opts;
       return {
-        path: path10,
+        path: path11,
         method,
         body,
         headers,
@@ -11290,10 +11290,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path10, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path11, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path10,
+            Path: path11,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -16181,9 +16181,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path10) {
-      for (let i = 0; i < path10.length; ++i) {
-        const code = path10.charCodeAt(i);
+    function validateCookiePath(path11) {
+      for (let i = 0; i < path11.length; ++i) {
+        const code = path11.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -19115,11 +19115,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path10 = opts.path;
+          let path11 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path10 = `/${path10}`;
+            path11 = `/${path11}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path10);
+          url = new URL(util.parseOrigin(url).origin + path11);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -20399,10 +20399,14 @@ function saveState(name, value) {
 }
 
 // src/main.ts
+var import_fs5 = __toESM(require("fs"), 1);
+var import_path6 = __toESM(require("path"), 1);
+var import_string_decoder = require("string_decoder");
+
+// src/lockfile-recovery.ts
 var import_fs4 = __toESM(require("fs"), 1);
 var import_os3 = __toESM(require("os"), 1);
-var import_path5 = __toESM(require("path"), 1);
-var import_string_decoder = require("string_decoder");
+var import_path4 = __toESM(require("path"), 1);
 
 // src/packages.ts
 var import_path2 = __toESM(require("path"), 1);
@@ -20615,8 +20619,68 @@ function identityFromLegacyUrl(url) {
   if (repositoryPath) return import_path2.default.basename(normalizeRepositoryPath(repositoryPath)).toLowerCase() || void 0;
 }
 
-// src/project-paths.ts
+// src/temp-dir.ts
+var import_fs3 = __toESM(require("fs"), 1);
 var import_path3 = __toESM(require("path"), 1);
+function createOwnedDirectory(root, base) {
+  const target = safePath(root, import_path3.default.resolve(root, base), "directory", true);
+  import_fs3.default.mkdirSync(import_path3.default.dirname(target), { recursive: true });
+  safePath(root, import_path3.default.resolve(root, base), "directory", true);
+  const directory = import_fs3.default.mkdtempSync(`${target}-`);
+  const stat2 = import_fs3.default.lstatSync(directory);
+  return { root: import_fs3.default.realpathSync(root), directory, device: stat2.dev, inode: stat2.ino };
+}
+function existingOwnedDirectory(owned) {
+  const directory = safePath(owned.root, owned.directory, "directory", true);
+  const stat2 = statIfPresent(directory);
+  if (!stat2) return;
+  if (stat2.dev !== owned.device || stat2.ino !== owned.inode) {
+    throw new Error("Temporary directory no longer belongs to this invocation.");
+  }
+  return directory;
+}
+function removeOwnedDirectory(owned) {
+  const directory = existingOwnedDirectory(owned);
+  if (directory) import_fs3.default.rmSync(directory, { recursive: true, force: true });
+}
+
+// src/lockfile-recovery.ts
+var SCRATCH = "scratch_directory";
+var SNAPSHOT = "snapshot_directory";
+var WORKSPACE = "workspace_root";
+var LOCKFILE = "package_resolved_path";
+function createSavedDirectory(key, root, base) {
+  const owned = createOwnedDirectory(root, base);
+  try {
+    saveState(key, JSON.stringify(owned));
+  } catch (error2) {
+    removeOwnedDirectory(owned);
+    throw error2;
+  }
+  return owned;
+}
+function snapshotFile(directory) {
+  return import_path4.default.join(directory, "Package.resolved");
+}
+function prepareLockfile(root, lockfile, scratchBase, runnerTemp) {
+  const original = statIfPresent(lockfile);
+  const before = original ? getPackagesWithInfo(lockfile) : /* @__PURE__ */ new Map();
+  const scratch = createSavedDirectory(SCRATCH, root, scratchBase || ".spm-tmp");
+  const snapshot = original ? createSavedDirectory(SNAPSHOT, runnerTemp || import_os3.default.tmpdir(), "xcode-packages-snapshot") : void 0;
+  if (snapshot) {
+    saveState(WORKSPACE, root);
+    saveState(LOCKFILE, lockfile);
+    import_fs4.default.renameSync(safePath(root, lockfile, "file"), snapshotFile(snapshot.directory));
+  }
+  function finishResolution() {
+    removeOwnedDirectory(scratch);
+    if (snapshot) removeOwnedDirectory(snapshot);
+  }
+  return { before, scratch, finishResolution };
+}
+
+// src/project-paths.ts
+var import_path5 = __toESM(require("path"), 1);
 var WORKSPACE_MAX_BYTES = 1024 * 1024;
 var MAX_PROJECT_REFERENCES = 256;
 var XML_ENTITIES = { amp: "&", apos: "'", gt: ">", lt: "<", quot: '"' };
@@ -20629,13 +20693,13 @@ function decodeLocation(location) {
 }
 function hasSharedScheme(root, container, scheme) {
   try {
-    return Boolean(safePath(root, import_path3.default.join(container, "xcshareddata", "xcschemes", `${scheme}.xcscheme`), "file"));
+    return Boolean(safePath(root, import_path5.default.join(container, "xcshareddata", "xcschemes", `${scheme}.xcscheme`), "file"));
   } catch {
     return false;
   }
 }
 function workspaceMetadata(root, workspace) {
-  return safePath(root, import_path3.default.join(workspace, "contents.xcworkspacedata"), "file", true);
+  return safePath(root, import_path5.default.join(workspace, "contents.xcworkspacedata"), "file", true);
 }
 function inspectWorkspace(root, workspace, scheme) {
   let contents;
@@ -20647,7 +20711,7 @@ function inspectWorkspace(root, workspace, scheme) {
     if (scheme !== void 0) throw error2;
     return { projects: [], complete: false, schemeFound: false };
   }
-  const workspaceDir = import_path3.default.dirname(workspace);
+  const workspaceDir = import_path5.default.dirname(workspace);
   const groups = [workspaceDir];
   const projects = /* @__PURE__ */ new Set();
   let references = 0;
@@ -20663,9 +20727,9 @@ function inspectWorkspace(root, workspace, scheme) {
     const location = /(?:^|\s)location\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
     const [, kind, relative2] = /^(group|container):([\s\S]*)$/.exec(location?.[1] ?? location?.[2] ?? "") ?? [];
     const decoded = relative2 === void 0 ? void 0 : decodeLocation(relative2);
-    const target = decoded !== void 0 && !import_path3.default.isAbsolute(decoded) ? import_path3.default.resolve(kind === "group" ? group : workspaceDir, decoded) : void 0;
+    const target = decoded !== void 0 && !import_path5.default.isAbsolute(decoded) ? import_path5.default.resolve(kind === "group" ? group : workspaceDir, decoded) : void 0;
     if (tag === "Group" && !attributes.trimEnd().endsWith("/")) groups.push(target ?? group);
-    if (tag !== "FileRef" || !target || import_path3.default.extname(target) !== ".xcodeproj") continue;
+    if (tag !== "FileRef" || !target || import_path5.default.extname(target) !== ".xcodeproj") continue;
     const reportable = references++ < MAX_PROJECT_REFERENCES;
     if (!reportable) {
       complete = false;
@@ -20682,12 +20746,12 @@ function inspectWorkspace(root, workspace, scheme) {
   return { projects: [...projects], complete, schemeFound };
 }
 function selectXcodeContainer(root, input, scheme) {
-  const container = safePath(root, import_path3.default.resolve(root, input), "directory");
+  const container = safePath(root, import_path5.default.resolve(root, input), "directory");
   const args = scheme === void 0 ? ["-project", container] : ["-workspace", container, "-scheme", scheme];
-  const lockfileDirectory = scheme === void 0 ? import_path3.default.join(container, "project.xcworkspace") : container;
+  const lockfileDirectory = scheme === void 0 ? import_path5.default.join(container, "project.xcworkspace") : container;
   const lockfile = safePath(
     root,
-    import_path3.default.join(lockfileDirectory, "xcshareddata", "swiftpm", "Package.resolved"),
+    import_path5.default.join(lockfileDirectory, "xcshareddata", "swiftpm", "Package.resolved"),
     "file",
     true
   );
@@ -21335,38 +21399,13 @@ function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
   return JSON.stringify(sbom, null, 2);
 }
 
-// src/temp-dir.ts
-var import_fs3 = __toESM(require("fs"), 1);
-var import_path4 = __toESM(require("path"), 1);
-function createOwnedDirectory(root, base) {
-  const target = safePath(root, import_path4.default.resolve(root, base), "directory", true);
-  import_fs3.default.mkdirSync(import_path4.default.dirname(target), { recursive: true });
-  safePath(root, import_path4.default.resolve(root, base), "directory", true);
-  const directory = import_fs3.default.mkdtempSync(`${target}-`);
-  const stat2 = import_fs3.default.lstatSync(directory);
-  return { root: import_fs3.default.realpathSync(root), directory, device: stat2.dev, inode: stat2.ino };
-}
-function existingOwnedDirectory(owned) {
-  const directory = safePath(owned.root, owned.directory, "directory", true);
-  const stat2 = statIfPresent(directory);
-  if (!stat2) return;
-  if (stat2.dev !== owned.device || stat2.ino !== owned.inode) {
-    throw new Error("Temporary directory no longer belongs to this invocation.");
-  }
-  return directory;
-}
-function removeOwnedDirectory(owned) {
-  const directory = existingOwnedDirectory(owned);
-  if (directory) import_fs3.default.rmSync(directory, { recursive: true, force: true });
-}
-
 // src/main.ts
 var COMMAND_FILE_VARIABLES = ["GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"];
 function reportOutput(input, workspace, runnerTemp) {
   if (!input) return;
-  const file = import_path5.default.resolve(workspace, input);
+  const file = import_path6.default.resolve(workspace, input);
   for (const root of runnerTemp ? [workspace, runnerTemp] : [workspace]) {
-    const canonical = import_fs4.default.realpathSync(root);
+    const canonical = import_fs5.default.realpathSync(root);
     const anchor = isInside(root, file) ? root : canonical;
     if (isInside(anchor, file)) {
       return { input, root: canonical, file: safePath(anchor, file, "file", true) };
@@ -21384,8 +21423,8 @@ function validateDistinctOutputs(outputs, lockfile) {
   for (const variable of COMMAND_FILE_VARIABLES) {
     const file = process.env[variable];
     if (file) {
-      destinations.add(import_path5.default.join(import_fs4.default.realpathSync.native(import_path5.default.dirname(file)), import_path5.default.basename(file)).toLowerCase());
-      if (statIfPresent(file)) destinations.add(import_fs4.default.realpathSync.native(file).toLowerCase());
+      destinations.add(import_path6.default.join(import_fs5.default.realpathSync.native(import_path6.default.dirname(file)), import_path6.default.basename(file)).toLowerCase());
+      if (statIfPresent(file)) destinations.add(import_fs5.default.realpathSync.native(file).toLowerCase());
     }
   }
   for (const output of outputs) {
@@ -21485,7 +21524,7 @@ async function run() {
   }
   if (scheme && !workspaceInput)
     warning("scheme input is ignored when project_file is used without workspace_file.");
-  const root = import_fs4.default.realpathSync(process.cwd());
+  const root = import_fs5.default.realpathSync(process.cwd());
   const {
     args,
     lockfile: packageResolved,
@@ -21496,17 +21535,12 @@ async function run() {
   const sbom = reportOutput(getInput("sbom_path"), root, runnerTemp);
   if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
   const devPackages = parseDevPackages(getInput("development_packages"));
-  const original = statIfPresent(packageResolved);
-  const before = original ? getPackagesWithInfo(packageResolved) : /* @__PURE__ */ new Map();
-  const scratch = createOwnedDirectory(root, getInput("temporary_packages_dir_path") || ".spm-tmp");
-  saveState("scratch_directory", JSON.stringify(scratch));
-  const backup = original ? createOwnedDirectory(runnerTemp || import_os3.default.tmpdir(), "xcode-packages-snapshot") : void 0;
-  if (backup) {
-    saveState("snapshot_directory", JSON.stringify(backup));
-    saveState("workspace_root", root);
-    saveState("package_resolved_path", packageResolved);
-    import_fs4.default.renameSync(safePath(root, packageResolved, "file"), import_path5.default.join(backup.directory, "Package.resolved"));
-  }
+  const { before, scratch, finishResolution } = prepareLockfile(
+    root,
+    packageResolved,
+    getInput("temporary_packages_dir_path"),
+    runnerTemp
+  );
   const stdout = xcodeLogger();
   const stderr = xcodeLogger();
   try {
@@ -21534,11 +21568,10 @@ async function run() {
     const htmlDevPackages = devPackages.size || !complete ? devPackages : detectDevPackages(after, scan);
     const latest = await getLatestVersions(after);
     const directory = existingOwnedDirectory(scratch);
-    const graph = directory ? buildDependencyGraph(after, scan, import_path5.default.join(directory, "checkouts")) : void 0;
+    const graph = directory ? buildDependencyGraph(after, scan, import_path6.default.join(directory, "checkouts")) : void 0;
     publishReport(html, "html_report_path", generateHtmlReport(diff, htmlDevPackages, latest, graph));
   }
-  removeOwnedDirectory(scratch);
-  if (backup) removeOwnedDirectory(backup);
+  finishResolution();
   const lines = summarizeChanges(diff);
   info(diff.changeCount ? "Dependencies changed:" : "Dependencies up to date");
   for (const line of lines) info(`[dependencies] ${logText(line)}`);

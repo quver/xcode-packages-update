@@ -1,23 +1,17 @@
 import * as core from '@actions/core';
 import * as exec from '@actions/exec';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { StringDecoder } from 'string_decoder';
-import {
-    comparePackages,
-    getPackagesWithInfo,
-    type ComparedPin,
-    type CompareResult,
-    type PackageInfo
-} from './packages.js';
+import { prepareLockfile } from './lockfile-recovery.js';
+import { comparePackages, getPackagesWithInfo, type ComparedPin, type CompareResult } from './packages.js';
 import { selectXcodeContainer } from './project-paths.js';
 import { getLatestVersions } from './report-git.js';
 import { buildDependencyGraph, detectDevPackages, scanSelectedProjects } from './report-graph.js';
 import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
 import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
-import { createOwnedDirectory, existingOwnedDirectory, removeOwnedDirectory } from './temp-dir.js';
+import { existingOwnedDirectory } from './temp-dir.js';
 
 interface ReportOutput {
     input: string;
@@ -178,20 +172,12 @@ export async function run(): Promise<void> {
     if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
     const devPackages = parseDevPackages(core.getInput('development_packages'));
 
-    // Validate the baseline before moving it. A bad historical lockfile must not
-    // be misinterpreted as an empty pin list or removed from the workspace.
-    const original = statIfPresent(packageResolved);
-    const before = original ? getPackagesWithInfo(packageResolved) : new Map<string, PackageInfo>();
-    const scratch = createOwnedDirectory(root, core.getInput('temporary_packages_dir_path') || '.spm-tmp');
-    core.saveState('scratch_directory', JSON.stringify(scratch));
-    const backup = original ? createOwnedDirectory(runnerTemp || os.tmpdir(), 'xcode-packages-snapshot') : undefined;
-    if (backup) {
-        core.saveState('snapshot_directory', JSON.stringify(backup));
-        core.saveState('workspace_root', root);
-        core.saveState('package_resolved_path', packageResolved);
-        // Xcode only selects newer compatible versions when the existing lockfile is absent.
-        fs.renameSync(safePath(root, packageResolved, 'file'), path.join(backup.directory, 'Package.resolved'));
-    }
+    const { before, scratch, finishResolution } = prepareLockfile(
+        root,
+        packageResolved,
+        core.getInput('temporary_packages_dir_path'),
+        runnerTemp
+    );
 
     const stdout = xcodeLogger();
     const stderr = xcodeLogger();
@@ -225,8 +211,7 @@ export async function run(): Promise<void> {
         publishReport(html, 'html_report_path', generateHtmlReport(diff, htmlDevPackages, latest, graph));
     }
 
-    removeOwnedDirectory(scratch);
-    if (backup) removeOwnedDirectory(backup);
+    finishResolution();
 
     const lines = summarizeChanges(diff);
     core.info(diff.changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
