@@ -1,5 +1,6 @@
 import type { ComparedPin, CompareResult, PackageInfo } from './packages.js';
-import type { PackageCheck, UpdateCheck } from './report-git.js';
+import type { PackageCheck } from './report-git.js';
+import type { ReleaseReport } from './requirement-preview.js';
 import type { DependencyGraph } from './report-graph.js';
 import { parseRepositoryUrl, redactRepositoryUrl } from './repository-url.js';
 
@@ -101,13 +102,14 @@ ${rows.join('\n')}
 interface HtmlReportOptions {
     declarationsComplete?: boolean;
     summary?: string;
-    check?: UpdateCheck;
+    check?: ReleaseReport;
 }
 
 function reportStatus(compare: CompareResult, { summary, check }: HtmlReportOptions): string {
     if (summary) return `<span>${escapeHtml(summary)}. Updates were not checked.</span>`;
     if (check) {
-        return `<span>Checked ${check.latest.size} of ${check.packages.size} packages for newer stable tags. Project compatibility was not checked.</span>`;
+        const notice = check.preview ? 'Xcode resolution was not run.' : 'Project compatibility was not checked.';
+        return `<span>Checked ${check.latest.size} of ${check.packages.size} packages for newer stable tags. ${notice}</span>`;
     }
     const { added, removed, updated } = compare.counts;
     return `<span>✨ Added: ${added}</span>
@@ -124,11 +126,15 @@ export function generateHtmlReport(
 ): string {
     const { summary, check } = options;
     const tags = check?.latest ?? latest;
+    const preview = check?.preview;
     const rows = [...compare.packages.keys()]
         .sort()
         .map((identity) => {
             const pin = compare.packages.get(identity)!;
             const status = check ? checkCell(check.packages.get(identity)!) : changeBadge(pin.status);
+            const proposal = preview?.entries
+                ? (preview.entries.get(identity) ?? 'Managed by the resolver')
+                : 'Incomplete project requirements';
 
             return [
                 `<tr${rowClass(pin.status)}>`,
@@ -137,6 +143,7 @@ export function generateHtmlReport(
                 summary ? '' : `  <td>${latestCell(tags?.get(identity))}</td>`,
                 `  <td>${typeBadge(identity, devPackages)}</td>`,
                 summary ? '' : `  <td>${status}</td>`,
+                preview ? `  <td>${escapeHtml(proposal)}</td>` : '',
                 `</tr>`
             ].join('\n');
         })
@@ -172,6 +179,7 @@ ${options.declarationsComplete === false ? '<p>Some project requirements could n
     ${summary ? '' : '<th>Latest available</th>'}
     <th>Type</th>
     ${summary ? '' : `<th>${check ? 'Release check' : 'Change'}</th>`}
+    ${preview ? `<th>Requirement preview (${preview.strategy})</th>` : ''}
   </tr>
 </thead>
 <tbody>

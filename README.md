@@ -51,6 +51,34 @@ The Markdown `summary` lists newer tags and explains skipped packages. Branches,
 
 Git tag lookups in both `check` and `update` inherit only `PATH`, `HOME`, `XDG_CONFIG_HOME` and `SSH_AUTH_SOCK`. On self-hosted runners, configure proxies and SSH through Git or SSH configuration files. Environment overrides such as `GIT_SSH_COMMAND` are ignored.
 
+#### Preview requirement changes
+
+In `check` mode, set `update_strategy` to preview changes to direct Swift package requirements in `project.pbxproj` and `project.xcproj`. Both the Markdown summary and HTML report show the current pin and the proposed change or a reason for skipping it. The preview leaves the project, lockfile and SBOM versions unchanged.
+
+```yaml
+with:
+  mode: check
+  update_strategy: patch
+  project_file: 'MyApp.xcodeproj'
+  html_report_path: '${{ runner.temp }}/spm-report/preview.html'
+```
+
+For a pin at `1.2.3`, an `upToNextMajorVersion` minimum of `1.0.0` and stable tags `1.2.4`, `1.3.0` and `2.0.0`, the strategies give these results.
+
+| `update_strategy`    | Selection                                                              | Proposed minimum |
+| -------------------- | ---------------------------------------------------------------------- | ---------------- |
+| `lockfile` (default) | Keep the existing release check and leave project requirements alone   | Unchanged        |
+| `minimum`            | Use the current pin as a provisional minimum within the existing range | `1.2.3`          |
+| `patch`              | Highest newer tag with the same major and minor                        | `1.2.4`          |
+| `minor`              | Highest newer tag with the same major                                  | `1.3.0`          |
+| `major`              | Highest newer tag, including a new major                               | `2.0.0`          |
+
+An explicit upper bound always applies. For `1.0.0..<1.3.0`, even `major` proposes `1.2.4..<1.3.0`. The requirement kind stays the same. `minimum` preserves exact versions. The other previews can change an exact version or move a flexible minimum into a new release line allowed by the strategy.
+
+The action considers every declaration for a shared pin. It skips inconsistent pins, branches, revisions and prereleases. Incomplete project discovery or ambiguous pin matches disable proposals. Transitive versions stay under the resolver's control. Use Xcode to verify the final resolution before adopting a proposal.
+
+The latest tag, `updatesAvailable`, `checkComplete` and `check_result` continue to describe the full release check. Choosing a strategy affects only the preview and leaves Dependabot's own update policy in effect. Outside `check`, only `lockfile` is supported.
+
 ### Ask Dependabot to update Swift packages
 
 Use `mode: publish` in a separate trusted job after `check`. The [Dependabot updates API](https://docs.github.com/en/rest/dependabot/updates) requires a matching `swift` entry in your repository's `.github/dependabot.yml`. Dependabot checks **every directory in that entry** and chooses versions using its own rules. A newer Git tag can be outside the allowed range. A completed job can have zero pull requests.
@@ -274,6 +302,7 @@ For `publish`, omit the project, workspace, scheme and report paths. Provide the
 | `project_file`                | Local, unless `workspace_file` | —              | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                                                           |
 | `workspace_file`              | Local, unless `project_file`   | —              | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                                                           |
 | `scheme`                      | Yes (if `workspace_file` set)  | —              | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                                                      |
+| `update_strategy`             | No                             | `lockfile`     | In `check`, preview requirement changes with `minimum`, `patch`, `minor` or `major`.                                                                                               |
 | `temporary_packages_dir_path` | No                             | `.spm-tmp`     | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                                                                     |
 | `html_report_path`            | No                             | —              | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                                                             |
 | `sbom_path`                   | No                             | —              | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                                                      |

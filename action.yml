@@ -33,6 +33,10 @@ inputs:
   scheme:
     description: Xcode scheme to use. Required when workspace_file is provided. Must be a shared scheme. Ignored when using project_file.
     required: false
+  update_strategy:
+    description: Use lockfile to leave declarations unchanged. In check mode, use minimum, patch, minor or major to preview requirement changes without writing files.
+    required: false
+    default: lockfile
   temporary_packages_dir_path:
     description: Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.
     required: false

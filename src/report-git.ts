@@ -13,12 +13,12 @@ const MAX_LINE_BYTES = 1024;
 const LOOKUP_FAILED = 'Git lookup failed';
 const OUTPUT_LIMIT = 'Git output limit exceeded';
 
-function stableVersion(tag: string): number[] | undefined {
+export function stableVersion(tag: string): number[] | undefined {
     const match = /^v?(\d{1,15})\.(\d{1,15})\.(\d{1,15})$/.exec(tag.trim());
     return match?.slice(1).map(Number);
 }
 
-function isNewer(candidate: number[], current: number[]): boolean {
+export function isNewer(candidate: number[], current: number[]): boolean {
     for (let index = 0; index < candidate.length; index++) {
         if (candidate[index] !== current[index]) {
             return current[index] === undefined || candidate[index] > current[index];
@@ -27,20 +27,27 @@ function isNewer(candidate: number[], current: number[]): boolean {
     return false;
 }
 
-function newestTag(current: number[], tag: string): number[] {
-    const candidate = stableVersion(tag);
-    return candidate && isNewer(candidate, current) ? candidate : current;
+function newestTag(current: number[], candidate: number[]): number[] {
+    return isNewer(candidate, current) ? candidate : current;
 }
 
 /** Returns the highest stable tag without its optional leading v. */
 export function selectLatestStableVersion(tags: string[]): string {
-    return tags.reduce<number[]>(newestTag, []).join('.');
+    let best: number[] = [];
+    for (const tag of tags) {
+        const version = stableVersion(tag);
+        if (version) best = newestTag(best, version);
+    }
+    return best.join('.');
 }
 
 type Source = Pick<PackageInfo, 'url' | 'kind'>;
-type TagLookup = { version: number[] } | { reason: string };
+export interface TagFilter {
+    accept: (tag: number[]) => boolean;
+}
+type TagLookup = { version: number[]; candidate?: string } | { reason: string };
 
-function lookupVersion(repository: string, timeoutMs: number): Promise<TagLookup> {
+function lookupVersion(repository: string, timeoutMs: number, filter?: TagFilter): Promise<TagLookup> {
     return new Promise((resolve) => {
         const child = spawn('git', ['ls-remote', '--tags', '--refs', '--', repository], {
             detached: true,
@@ -61,6 +68,7 @@ function lookupVersion(repository: string, timeoutMs: number): Promise<TagLookup
         let refCount = 0;
         let pending = '';
         let best: number[] = [];
+        let eligible: number[] = [];
 
         function stop(reason: string): void {
             if (failure) return;
@@ -91,7 +99,11 @@ function lookupVersion(repository: string, timeoutMs: number): Promise<TagLookup
                 return;
             }
             const ref = /^[a-f0-9]+\trefs\/tags\/(.+)$/i.exec(line);
-            if (ref) best = newestTag(best, ref[1]);
+            const version = ref && stableVersion(ref[1]);
+            if (!version) return;
+            // Keep the release check independent of the requirement preview in the same Git pass.
+            best = newestTag(best, version);
+            if (filter?.accept(version)) eligible = newestTag(eligible, version);
         }
 
         const timer = setTimeout(() => stop('Git lookup timed out'), timeoutMs);
@@ -116,13 +128,16 @@ function lookupVersion(repository: string, timeoutMs: number): Promise<TagLookup
             if (!failure && code === 0 && pending) processLine(pending);
             if (failure || code !== 0) resolve({ reason: failure ?? LOOKUP_FAILED });
             else if (!best.length) resolve({ reason: 'No stable version tags' });
-            else resolve({ version: best });
+            else resolve({ version: best, candidate: eligible.join('.') || undefined });
         });
     });
 }
 
 /** One shared budget. Wait for the process pipes to close before reusing a slot. */
-async function queryTags(packages: ReadonlyMap<string, Source>): Promise<Map<string, TagLookup>> {
+async function queryTags(
+    packages: ReadonlyMap<string, Source>,
+    filters?: ReadonlyMap<string, TagFilter>
+): Promise<Map<string, TagLookup>> {
     const results = new Map<string, TagLookup>();
     const candidates: [string, string][] = [];
     for (const [identity, { url, kind }] of packages) {
@@ -143,7 +158,10 @@ async function queryTags(packages: ReadonlyMap<string, Source>): Promise<Map<str
             if (remaining <= 0) return;
             const [identity, url] = candidates[next++];
             try {
-                results.set(identity, await lookupVersion(url, Math.min(QUERY_TIMEOUT_MS, remaining)));
+                results.set(
+                    identity,
+                    await lookupVersion(url, Math.min(QUERY_TIMEOUT_MS, remaining), filters?.get(identity))
+                );
             } catch {
                 results.set(identity, { reason: LOOKUP_FAILED });
             }
@@ -164,7 +182,8 @@ export async function getLatestVersions(packages: ReadonlyMap<string, Source>): 
 }
 
 export type PackageCheck =
-    { status: 'newer' | 'current'; current: string; latest: string } | { status: 'skipped'; reason: string };
+    | { status: 'newer' | 'current'; current: string; latest: string; candidate?: string }
+    | { status: 'skipped'; reason: string };
 
 export interface UpdateCheck {
     latest: Map<string, string>;
@@ -175,7 +194,10 @@ export interface UpdateCheck {
 }
 
 /** A newer tag is a candidate, not a guarantee that the project can resolve it. */
-export async function checkPackageUpdates(packages: ReadonlyMap<string, PackageInfo>): Promise<UpdateCheck> {
+export async function checkPackageUpdates(
+    packages: ReadonlyMap<string, PackageInfo>,
+    filters?: ReadonlyMap<string, TagFilter>
+): Promise<UpdateCheck> {
     const eligible = new Map<string, Source & { current: number[] }>();
     for (const [identity, pin] of packages) {
         // A displayed version can be a branch name or a revision, even if it looks numeric.
@@ -183,7 +205,7 @@ export async function checkPackageUpdates(packages: ReadonlyMap<string, PackageI
         if (current) eligible.set(identity, { url: pin.url, kind: pin.kind, current });
     }
 
-    const results = await queryTags(eligible);
+    const results = await queryTags(eligible, filters);
     const latest = new Map<string, string>();
     const checks = new Map<string, PackageCheck>();
     let newerCount = 0;
@@ -199,7 +221,12 @@ export async function checkPackageUpdates(packages: ReadonlyMap<string, PackageI
             const newer = isNewer(result.version, current);
             if (newer) newerCount++;
             latest.set(identity, version);
-            checks.set(identity, { status: newer ? 'newer' : 'current', current: current.join('.'), latest: version });
+            checks.set(identity, {
+                status: newer ? 'newer' : 'current',
+                current: current.join('.'),
+                latest: version,
+                candidate: result.candidate
+            });
         }
     }
 

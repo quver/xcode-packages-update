@@ -70,18 +70,19 @@ jobs:
           case "$*" in
             *swift-numerics*) exit 12 ;;
           esac
-          printf 'aaaaaaa\trefs/tags/1.0.2\naaaaaaa\trefs/tags/v1.0.10\n'
+          printf 'aaaaaaa\trefs/tags/1.0.2\naaaaaaa\trefs/tags/v1.0.10\naaaaaaa\trefs/tags/2.0.0\n'
           GIT
           chmod +x "$stub/git"
           echo "path=$stub:$PATH" >> "$GITHUB_OUTPUT"
 
-      - name: Check releases with a partial response
+      - name: Preview patch requirements with a partial release check
         id: check
         uses: ./
         env:
           PATH: ${{ steps.tags.outputs.path }}
         with:
           mode: check
+          update_strategy: patch
           project_file: tests/fixtures/TestApp/TestApp.xcodeproj
           html_report_path: reports/check.html
 
@@ -100,7 +101,9 @@ jobs:
             .runId == env.GITHUB_RUN_ID and .attempt == env.GITHUB_RUN_ATTEMPT and
             .updatesAvailable == "true" and .checkComplete == false
           ' <<< "$RESULT"
-          grep -q '1.0.10' reports/check.html
+          grep -Fq 'Requirement preview (patch)' reports/check.html
+          grep -Fq '1.0.10' reports/check.html
+          grep -Fq '2.0.0' reports/check.html
           grep -q 'Skipped:' reports/check.html
           test -z "$(git status --porcelain -- tests/fixtures)"
 

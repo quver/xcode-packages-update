@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { PackageInfo } from '../src/packages.js';
+import type { PackageRequirement } from '../src/project-declarations.js';
+import { checkReleases } from '../src/requirement-preview.js';
 import { checkPackageUpdates, getLatestVersions } from '../src/report-git.js';
 
 const spawn = vi.hoisted(() => vi.fn());
@@ -210,6 +212,86 @@ describe('checking for newer stable releases', () => {
             return git;
         });
     }
+
+    const field = (value: string) => ({ value, start: 0, end: value.length });
+    const exact: PackageRequirement = { kind: 'exactVersion', version: field('1.2.3') };
+    const nextMinor: PackageRequirement = { kind: 'upToNextMinorVersion', minimum: field('1.2.0') };
+    const range: PackageRequirement = { kind: 'versionRange', minimum: field('1.0.0'), maximum: field('1.3.0') };
+
+    test.each([
+        ['patch', exact, 'exactVersion 1.2.3 → 1.2.4'],
+        ['minor', exact, 'exactVersion 1.2.3 → 1.3.0'],
+        ['major', exact, 'exactVersion 1.2.3 → 2.0.0'],
+        ['minimum', exact, 'Unchanged'],
+        ['minimum', nextMinor, 'Provisional minimum 1.2.3'],
+        ['patch', nextMinor, 'upToNextMinorVersion 1.2.0 → 1.2.4'],
+        ['minor', nextMinor, 'upToNextMinorVersion 1.2.0 → 1.3.0'],
+        ['major', range, 'versionRange 1.0.0..<1.3.0 → 1.2.4..<1.3.0']
+    ] as const)('uses %s with %j to preview %s', async (strategy, rule, expected) => {
+        returnTags('2.0.0', '1.2.4', '1.3.0', '1.2.9-alpha');
+        const result = await checkReleases(
+            new Map([['app', pin('app', '1.2.3')]]),
+            strategy,
+            new Map([['app', [rule]]])
+        );
+        expect(result.preview?.entries?.get('app')).toContain(expected);
+        expect(result.latest.get('app')).toBe('2.0.0');
+    });
+
+    test.each([
+        [{ kind: 'branch', value: field('main') }, 'Branch or revision'],
+        [{ kind: 'revision', value: field('abc123') }, 'Branch or revision'],
+        [{ kind: 'exactVersion', version: field('1.2.2') }, 'outside'],
+        [{ kind: 'upToNextMinorVersion', minimum: field('1.0.0') }, 'outside'],
+        [{ kind: 'upToNextMajorVersion', minimum: field('1.3.0') }, 'outside'],
+        [{ kind: 'upToNextMajorVersion', minimum: field('0.9.9') }, 'outside'],
+        [{ kind: 'upToNextMajorVersion', minimum: field('1.0.0-rc.1') }, 'Unstable'],
+        [{ ...range, maximum: field('1.2.3') }, 'outside'],
+        [{ ...range, maximum: field('2.0.0-beta') }, 'Unstable']
+    ] as const)('skips incompatible declarations %j for a shared pin', async (rule, reason) => {
+        returnTags('1.2.4');
+        const result = await checkReleases(
+            new Map([['app', pin('app', '1.2.3')]]),
+            'major',
+            new Map([['app', [nextMinor, rule]]])
+        );
+        expect(result.preview?.entries?.get('app')).toContain(reason);
+        expect(result.updatesAvailable).toBe('true');
+    });
+
+    test('explains unavailable proposals and leaves transitive dependencies to the resolver', async () => {
+        const pins = new Map<string, PackageInfo>([
+            ['older', pin('older', '1.2.3')],
+            ['failed', pin('failed', '1.2.3')],
+            ['pre', pin('pre', '1.2.4-alpha')],
+            ['local', { ...pin('local', '1.2.3'), kind: 'localSourceControl' }],
+            ['branch', { ...pin('branch'), state: { branch: '1.2.3' } }],
+            ['revision', { ...pin('revision'), state: { revision: '0123456' } }],
+            ['transitive', pin('transitive', '1.2.3')]
+        ]);
+        const requirements = new Map(
+            [...pins.keys()].filter((name) => name !== 'transitive').map((name) => [name, [nextMinor]])
+        );
+        returnTags('1.2.2', '1.2.3', '1.4.0');
+        spawn.mockImplementationOnce(() => {
+            throw new Error('confidential');
+        });
+        returnTags('1.2.4');
+        const result = await checkReleases(pins, 'patch', requirements);
+        expect(result.updatesAvailable).toBe('true');
+        expect(result.checkComplete).toBe(false);
+        expect(result.preview?.entries).toEqual(
+            new Map([
+                ['older', 'Skipped: No newer stable tag within the strategy and bounds'],
+                ['failed', 'Skipped: Git lookup failed'],
+                ['pre', 'Skipped: No stable pinned version'],
+                ['local', 'Skipped: Unsupported source'],
+                ['branch', 'Skipped: No stable pinned version'],
+                ['revision', 'Skipped: No stable pinned version']
+            ])
+        );
+        expect(spawn).toHaveBeenCalledTimes(3);
+    });
 
     test('keeps publication tokens and runner command files out of the Git environment', async () => {
         vi.stubEnv('INPUT_GITHUB_TOKEN', 'publication-token');
