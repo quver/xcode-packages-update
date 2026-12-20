@@ -3661,18 +3661,18 @@ var require_webidl = __commonJS({
     webidl.errors.exception = function(message) {
       return new TypeError(`${message.header}: ${message.message}`);
     };
-    webidl.errors.conversionFailed = function(context) {
-      const plural = context.types.length === 1 ? "" : " one of";
-      const message = `${context.argument} could not be converted to${plural}: ${context.types.join(", ")}.`;
+    webidl.errors.conversionFailed = function(context2) {
+      const plural = context2.types.length === 1 ? "" : " one of";
+      const message = `${context2.argument} could not be converted to${plural}: ${context2.types.join(", ")}.`;
       return webidl.errors.exception({
-        header: context.prefix,
+        header: context2.prefix,
         message
       });
     };
-    webidl.errors.invalidArgument = function(context) {
+    webidl.errors.invalidArgument = function(context2) {
       return webidl.errors.exception({
-        header: context.prefix,
-        message: `"${context.value}" is an invalid ${context.type}.`
+        header: context2.prefix,
+        message: `"${context2.value}" is an invalid ${context2.type}.`
       });
     };
     webidl.brandCheck = function(V, I, opts) {
@@ -9889,17 +9889,17 @@ var require_api_request = __commonJS({
           }
         }
       }
-      onConnect(abort, context) {
+      onConnect(abort, context2) {
         if (this.reason) {
           abort(this.reason);
           return;
         }
         assert(this.callback);
         this.abort = abort;
-        this.context = context;
+        this.context = context2;
       }
       onHeaders(statusCode, rawHeaders, resume, statusMessage) {
-        const { callback, opaque, abort, context, responseHeaders, highWaterMark } = this;
+        const { callback, opaque, abort, context: context2, responseHeaders, highWaterMark } = this;
         const headers = responseHeaders === "raw" ? util.parseRawHeaders(rawHeaders) : util.parseHeaders(rawHeaders);
         if (statusCode < 200) {
           if (this.onInfo) {
@@ -9936,7 +9936,7 @@ var require_api_request = __commonJS({
               trailers: this.trailers,
               opaque,
               body: res,
-              context
+              context: context2
             });
           }
         }
@@ -10106,17 +10106,17 @@ var require_api_stream = __commonJS({
         }
         addSignal(this, signal);
       }
-      onConnect(abort, context) {
+      onConnect(abort, context2) {
         if (this.reason) {
           abort(this.reason);
           return;
         }
         assert(this.callback);
         this.abort = abort;
-        this.context = context;
+        this.context = context2;
       }
       onHeaders(statusCode, rawHeaders, resume, statusMessage) {
-        const { factory, opaque, context, callback, responseHeaders } = this;
+        const { factory, opaque, context: context2, callback, responseHeaders } = this;
         const headers = responseHeaders === "raw" ? util.parseRawHeaders(rawHeaders) : util.parseHeaders(rawHeaders);
         if (statusCode < 200) {
           if (this.onInfo) {
@@ -10144,7 +10144,7 @@ var require_api_stream = __commonJS({
             statusCode,
             headers,
             opaque,
-            context
+            context: context2
           });
           if (!res || typeof res.write !== "function" || typeof res.end !== "function" || typeof res.on !== "function") {
             throw new InvalidReturnValueError("expected Writable");
@@ -10339,7 +10339,7 @@ var require_api_pipeline = __commonJS({
         this.res = null;
         addSignal(this, signal);
       }
-      onConnect(abort, context) {
+      onConnect(abort, context2) {
         const { ret, res } = this;
         if (this.reason) {
           abort(this.reason);
@@ -10348,10 +10348,10 @@ var require_api_pipeline = __commonJS({
         assert(!res, "pipeline cannot be retried");
         assert(!ret.destroyed);
         this.abort = abort;
-        this.context = context;
+        this.context = context2;
       }
       onHeaders(statusCode, rawHeaders, resume) {
-        const { opaque, handler, context } = this;
+        const { opaque, handler, context: context2 } = this;
         if (statusCode < 200) {
           if (this.onInfo) {
             const headers = this.responseHeaders === "raw" ? util.parseRawHeaders(rawHeaders) : util.parseHeaders(rawHeaders);
@@ -10369,7 +10369,7 @@ var require_api_pipeline = __commonJS({
             headers,
             opaque,
             body: this.res,
-            context
+            context: context2
           });
         } catch (err) {
           this.res.on("error", util.nop);
@@ -10453,7 +10453,7 @@ var require_api_upgrade = __commonJS({
         this.context = null;
         addSignal(this, signal);
       }
-      onConnect(abort, context) {
+      onConnect(abort, context2) {
         if (this.reason) {
           abort(this.reason);
           return;
@@ -10467,7 +10467,7 @@ var require_api_upgrade = __commonJS({
       }
       onUpgrade(statusCode, rawHeaders, socket) {
         assert(statusCode === 101);
-        const { callback, opaque, context } = this;
+        const { callback, opaque, context: context2 } = this;
         removeSignal(this);
         this.callback = null;
         const headers = this.responseHeaders === "raw" ? util.parseRawHeaders(rawHeaders) : util.parseHeaders(rawHeaders);
@@ -10475,7 +10475,7 @@ var require_api_upgrade = __commonJS({
           headers,
           socket,
           opaque,
-          context
+          context: context2
         });
       }
       onError(err) {
@@ -10544,20 +10544,20 @@ var require_api_connect = __commonJS({
         this.abort = null;
         addSignal(this, signal);
       }
-      onConnect(abort, context) {
+      onConnect(abort, context2) {
         if (this.reason) {
           abort(this.reason);
           return;
         }
         assert(this.callback);
         this.abort = abort;
-        this.context = context;
+        this.context = context2;
       }
       onHeaders() {
         throw new SocketError("bad connect", null);
       }
       onUpgrade(statusCode, rawHeaders, socket) {
-        const { callback, opaque, context } = this;
+        const { callback, opaque, context: context2 } = this;
         removeSignal(this);
         this.callback = null;
         let headers = rawHeaders;
@@ -10569,7 +10569,7 @@ var require_api_connect = __commonJS({
           headers,
           socket,
           opaque,
-          context
+          context: context2
         });
       }
       onError(err) {
@@ -13636,7 +13636,7 @@ var require_fetch = __commonJS({
     function handleFetchDone(response) {
       finalizeAndReportTiming(response, "fetch");
     }
-    function fetch(input, init = void 0) {
+    function fetch2(input, init = void 0) {
       webidl.argumentLengthCheck(arguments, 1, "globalThis.fetch");
       let p = createDeferredPromise();
       let requestObject;
@@ -14591,7 +14591,7 @@ var require_fetch = __commonJS({
       }
     }
     module2.exports = {
-      fetch,
+      fetch: fetch2,
       Fetch,
       fetching,
       finalizeAndReportTiming
@@ -19141,7 +19141,7 @@ var require_undici = __commonJS({
     module2.exports.setGlobalDispatcher = setGlobalDispatcher;
     module2.exports.getGlobalDispatcher = getGlobalDispatcher;
     var fetchImpl = require_fetch().fetch;
-    module2.exports.fetch = async function fetch(init, options = void 0) {
+    module2.exports.fetch = async function fetch2(init, options = void 0) {
       try {
         return await fetchImpl(init, options);
       } catch (err) {
@@ -20359,6 +20359,9 @@ var ExitCode;
   ExitCode2[ExitCode2["Success"] = 0] = "Success";
   ExitCode2[ExitCode2["Failure"] = 1] = "Failure";
 })(ExitCode || (ExitCode = {}));
+function setSecret(secret) {
+  issueCommand("add-mask", {}, secret);
+}
 function getInput(name, options) {
   const val = process.env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] || "";
   if (options && options.required && !val) {
@@ -21642,6 +21645,216 @@ function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
   return JSON.stringify(sbom, null, 2);
 }
 
+// src/publish.ts
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+
+// src/dependabot.ts
+var REQUEST_TIMEOUT_MS = 15e3;
+var POLL_INTERVAL_MS = 5e3;
+var POST_OUTCOMES = {
+  200: "finished",
+  201: "started",
+  202: "existing"
+};
+var INVALID_RESPONSE = "GitHub returned an invalid Dependabot job. Check the update log before retrying.";
+var JOB_STATUSES = ["queued", "in_progress", "completed", "completed_with_errors", "failed", "cancelled"];
+var ERROR_CODES = /* @__PURE__ */ new Set([
+  "dependency_file_not_found",
+  "dependency_file_not_parseable",
+  "dependency_file_not_resolvable",
+  "git_dependencies_not_reachable",
+  "private_source_authentication_failure",
+  "private_source_not_reachable",
+  "update_not_possible"
+]);
+function isId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+function parseJob(data, options, expectedId) {
+  if (typeof data !== "object" || data === null) return;
+  const job = data;
+  if (!isId(job.job_id) || expectedId !== void 0 && job.job_id !== expectedId) return;
+  const url = `https://github.com/${options.repository}/network/updates/${job.job_id}`;
+  const status = JOB_STATUSES.find((value) => value === job.status);
+  if (!status || job.package_ecosystem !== "swift" || job.multi_ecosystem_group !== null || options.targetBranch !== void 0 && job.target_branch !== options.targetBranch || typeof job.html_url !== "string" || job.html_url.toLowerCase() !== url.toLowerCase() || !Array.isArray(job.pull_requests) || !job.pull_requests.every(isId) || !Array.isArray(job.errors)) {
+    return;
+  }
+  const errors = job.errors.map((error2) => ERROR_CODES.has(error2?.type) ? error2.type : "unknown_error");
+  return { jobId: job.job_id, url, status, pullRequests: job.pull_requests, errors };
+}
+function httpError(status) {
+  const message = `Dependabot request failed (HTTP ${status}).`;
+  switch (status) {
+    case 403:
+      return `${message} Check that the token has Contents write permission.`;
+    case 422:
+      return `${message} Check the Swift directory and target branch in dependabot.yml. For a multi-ecosystem group, use the separate /dependabot/updates/multi-ecosystem-groups/{group_name} endpoint.`;
+    case 429:
+      return `${message} Wait for the rate limit to reset.`;
+    default:
+      return message;
+  }
+}
+async function requestJob(options, timeoutMs, previous) {
+  const { repository, token, directory, targetBranch } = options;
+  const endpoint = `https://api.github.com/repos/${repository}/dependabot/updates`;
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    const response = await fetch(previous ? `${endpoint}/${previous.jobId}` : endpoint, {
+      method: previous ? "GET" : "POST",
+      redirect: "error",
+      signal,
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "User-Agent": "xcode-packages-update",
+        "X-GitHub-Api-Version": "2026-03-10"
+      },
+      body: previous ? void 0 : JSON.stringify({ package_ecosystem: "swift", directory, target_branch: targetBranch })
+    });
+    const outcome = previous?.outcome ?? POST_OUTCOMES[response.status];
+    if (!outcome || previous && response.status !== 200) {
+      await response.body?.cancel();
+      return httpError(response.status);
+    }
+    const job = parseJob(await response.json(), options, previous?.jobId);
+    return job ? { ...job, outcome } : INVALID_RESPONSE;
+  } catch {
+    const reason = signal.aborted ? "timed out" : "failed to return a readable response";
+    return `Dependabot request ${reason}. Check the update log before retrying.`;
+  }
+}
+async function triggerDependabotUpdate(options) {
+  const { repository, token, directory, targetBranch, waitSeconds = 0 } = options;
+  if (!/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repository)) throw new Error("Invalid GitHub repository.");
+  if (!token || /\s/.test(token)) throw new Error("A GitHub token is required.");
+  if (!directory.startsWith("/") || /[\p{Cc}\\]|(?:^|\/)\.{1,2}(?:\/|$)/u.test(directory)) {
+    throw new Error("Specify a Dependabot directory relative to the repository root, starting with /.");
+  }
+  if (targetBranch !== void 0 && (!targetBranch || /[\p{Cc}\s]/u.test(targetBranch))) {
+    throw new Error("Invalid Dependabot target branch.");
+  }
+  if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 600) {
+    throw new Error("Dependabot wait time must be an integer between 0 and 600 seconds.");
+  }
+  let job = await requestJob(options, REQUEST_TIMEOUT_MS);
+  if (typeof job === "string") throw new Error(job);
+  if (!waitSeconds) return job;
+  const budget = waitSeconds * 1e3;
+  const deadline = performance.now() + budget;
+  const interval = Math.min(POLL_INTERVAL_MS, budget / 2);
+  const pollingError = "Timed out waiting for the Dependabot job.";
+  while (job.status === "queued" || job.status === "in_progress") {
+    if (deadline - performance.now() <= interval) return { ...job, pollingError };
+    await new Promise((resolve2) => setTimeout(resolve2, interval));
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) return { ...job, pollingError };
+    const next = await requestJob(options, Math.min(REQUEST_TIMEOUT_MS, remaining), job);
+    if (typeof next === "string") return { ...job, pollingError: next };
+    job = next;
+  }
+  return job;
+}
+
+// src/publish.ts
+function context() {
+  return {
+    repository: process.env.GITHUB_REPOSITORY,
+    sha: process.env.GITHUB_SHA,
+    ref: process.env.GITHUB_REF,
+    runId: process.env.GITHUB_RUN_ID,
+    attempt: process.env.GITHUB_RUN_ATTEMPT
+  };
+}
+function checkResult({ updatesAvailable, checkComplete }) {
+  return JSON.stringify({ ...context(), updatesAvailable, checkComplete });
+}
+function setCheckOutputs({ updatesAvailable, checkComplete }) {
+  setOutput("updatesAvailable", updatesAvailable);
+  setOutput("checkComplete", String(checkComplete));
+}
+function trustedCheck() {
+  const current = context();
+  const { repository, ref, sha, runId, attempt } = current;
+  if (process.env.GITHUB_SERVER_URL !== "https://github.com" || !["push", "schedule", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME ?? "") || process.env.GITHUB_REF_PROTECTED !== "true" || !repository || !sha || !runId || !attempt || !ref?.startsWith("refs/heads/")) {
+    throw new Error(
+      "Publishing requires a GitHub.com push, schedule or manual run on the protected default branch."
+    );
+  }
+  let event;
+  let result;
+  try {
+    event = JSON.parse(import_node_fs2.default.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+    result = JSON.parse(getInput("check_result"));
+  } catch {
+    throw new Error("Expected the GitHub event and check_result from this run.");
+  }
+  const branch = event?.repository?.default_branch;
+  if (typeof branch !== "string" || ref !== `refs/heads/${branch}` || event.repository.full_name !== repository) {
+    throw new Error("Publishing requires the default branch of this repository.");
+  }
+  if (!Object.entries(current).every(([key, value]) => result?.[key] === value)) {
+    throw new Error("check_result does not match this repository, commit, ref and workflow run attempt.");
+  }
+  const { updatesAvailable, checkComplete } = result;
+  const noMatch = checkComplete ? "false" : "unknown";
+  if (typeof checkComplete !== "boolean" || updatesAvailable !== "true" && updatesAvailable !== noMatch) {
+    throw new Error("Invalid release check flags in check_result.");
+  }
+  return { repository, updatesAvailable, checkComplete };
+}
+function publishSummary(text2) {
+  info(text2);
+  setOutput("summary", text2);
+  setOutput("dependenciesChanged", "false");
+}
+async function publish() {
+  if (getInput("update_provider") !== "dependabot") {
+    throw new Error("Publishing requires update_provider set to dependabot.");
+  }
+  const { repository, updatesAvailable, checkComplete } = trustedCheck();
+  setCheckOutputs({ updatesAvailable, checkComplete });
+  if (!checkComplete) warning("The release check was incomplete. Some packages could not be checked.");
+  if (updatesAvailable !== "true") {
+    const reason = checkComplete ? "No newer stable tags found." : "Release availability is unknown.";
+    publishSummary(`${reason} Skipped Dependabot.`);
+    return;
+  }
+  const token = getInput("github_token");
+  if (!token) throw new Error("Publishing a Dependabot update requires github_token with Contents write permission.");
+  setSecret(token);
+  const wait = getInput("dependabot_wait_seconds") || "0";
+  if (!/^\d{1,3}$/.test(wait) || Number(wait) > 600) {
+    throw new Error("dependabot_wait_seconds must be an integer from 0 to 600.");
+  }
+  const job = await triggerDependabotUpdate({
+    repository,
+    token,
+    directory: getInput("dependabot_directory") || "/",
+    targetBranch: getInput("dependabot_target_branch") || void 0,
+    waitSeconds: Number(wait)
+  });
+  setOutput("dependabot_outcome", job.outcome);
+  setOutput("dependabot_job_id", String(job.jobId));
+  setOutput("dependabot_job_url", job.url);
+  setOutput("dependabot_status", job.status);
+  setOutput("dependabot_pull_requests", JSON.stringify(job.pullRequests));
+  setOutput("dependabot_errors", JSON.stringify(job.errors));
+  const links = job.pullRequests.map((number) => `[#${number}](https://github.com/${repository}/pull/${number})`);
+  const summary2 = [
+    `[Dependabot job ${job.jobId}](${job.url}) is ${job.status}.`,
+    ...links,
+    ...job.errors,
+    job.pollingError
+  ].filter(Boolean);
+  publishSummary(summary2.join(" "));
+  if (job.pollingError) throw new Error(job.pollingError);
+  if (job.errors.length || ["failed", "cancelled", "completed_with_errors"].includes(job.status)) {
+    throw new Error("Dependabot reported a problem. See the job for details.");
+  }
+}
+
 // src/validate.ts
 var import_fs5 = __toESM(require("fs"), 1);
 var import_os4 = __toESM(require("os"), 1);
@@ -21845,7 +22058,7 @@ function boundedSummary(items, count, label, header) {
   }
   return lines;
 }
-function publishSummary(lines, changed) {
+function publishSummary2(lines, changed) {
   for (const line of lines) info(`[dependencies] ${logText(line)}`);
   setOutput("dependenciesChanged", String(changed));
   setOutput("summary", lines.join("\n"));
@@ -21854,9 +22067,9 @@ function publishCheck(check) {
   const skipped = check.packages.size - check.latest.size;
   const availability = check.updatesAvailable === "unknown" ? "Update availability unknown." : `Newer stable tags found: ${check.newerCount}.`;
   const header = `${availability} Skipped: ${skipped}. Project compatibility was not checked.`;
-  setOutput("updatesAvailable", check.updatesAvailable);
-  setOutput("checkComplete", String(check.checkComplete));
-  publishSummary(boundedSummary(checkLines(check), check.newerCount + skipped, "package checks", header), false);
+  setOutput("check_result", checkResult(check));
+  setCheckOutputs(check);
+  publishSummary2(boundedSummary(checkLines(check), check.newerCount + skipped, "package checks", header), false);
 }
 function xcodeLogger() {
   const decoder = new import_string_decoder.StringDecoder("utf8");
@@ -21914,8 +22127,12 @@ async function resolvePackages(args, scratchDirectory, validationRoot) {
 }
 async function run() {
   const mode = getInput("mode") || "update";
+  if (mode === "publish") return publish();
+  if (getInput("github_token") || getInput("update_provider") || getInput("check_result")) {
+    throw new Error("github_token, update_provider and check_result are only allowed in publish mode.");
+  }
   if (!["update", "report", "check", "validate"].includes(mode))
-    throw new Error("mode must be update, report, check or validate.");
+    throw new Error("mode must be update, report, check, validate or publish.");
   const projectInput = getInput("project_file");
   const workspaceInput = getInput("workspace_file");
   const scheme = getInput("scheme");
@@ -21962,10 +22179,10 @@ async function run() {
     publishCheck(check);
   } else if (diff) {
     info(diff.changeCount ? "Dependencies changed:" : "Dependencies up to date");
-    publishSummary(boundedSummary(changeLines(diff), diff.changeCount, "package changes"), diff.changeCount > 0);
+    publishSummary2(boundedSummary(changeLines(diff), diff.changeCount, "package changes"), diff.changeCount > 0);
   } else {
     const summary2 = `${readOnlyTitle} (${after.size} package${after.size === 1 ? "" : "s"}). Updates were not checked.`;
-    publishSummary([summary2], false);
+    publishSummary2([summary2], false);
   }
 }
 

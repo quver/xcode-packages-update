@@ -1,11 +1,29 @@
 name: Xcode Packages Update
-description: Update or validate Swift packages with Xcode, check for newer Git tags or report on Package.resolved offline.
+description: Manage Swift packages with Xcode, check Git tags, report offline or request Dependabot updates.
 
 inputs:
   mode:
-    description: Use update to resolve dependencies, validate to verify the pins with Xcode, check to look for newer stable Git tags or report to read the current Package.resolved offline.
+    description: Use update or validate with Xcode, check for new Git tags, report offline or publish to request a Dependabot update.
     required: false
     default: update
+  update_provider:
+    description: Set to dependabot only in publish mode to trigger a configured Swift version update.
+    required: false
+  github_token:
+    description: Token with Contents write permission for publish mode only. Provide it in a separate trusted job.
+    required: false
+  check_result:
+    description: Pass the check_result output of the check job from this same trusted workflow run and attempt.
+    required: false
+  dependabot_directory:
+    description: Directory covered by the repository's Swift entry in dependabot.yml. Defaults to /.
+    required: false
+  dependabot_target_branch:
+    description: Configured target branch for the Swift entry. Defaults to the repository's default branch.
+    required: false
+  dependabot_wait_seconds:
+    description: Maximum time to poll the Dependabot job after submission, from 0 to 600 seconds. Defaults to 0.
+    required: false
   project_file:
     description: Path to the .xcodeproj within the checkout. Mutually exclusive with workspace_file.
     required: false
@@ -42,14 +60,28 @@ inputs:
     default: ''
 
 outputs:
+  check_result:
+    description: Release check flags and GitHub workflow context for the separate publish job.
+  dependabot_job_id:
+    description: ID of the new or reused Dependabot job, if requested.
+  dependabot_job_url:
+    description: GitHub link to the Dependabot job.
+  dependabot_outcome:
+    description: Whether the initial request started a job (started) or reused a pending (existing) or completed (finished) job.
+  dependabot_status:
+    description: Last observed GitHub Dependabot job status.
+  dependabot_pull_requests:
+    description: JSON array of pull request numbers reported by the job.
+  dependabot_errors:
+    description: JSON array of sanitized Dependabot error codes.
   dependenciesChanged:
-    description: 'true if a package was added, removed or changed version, branch, revision, repository or source kind. Always false in check, report and validate modes.'
+    description: 'true if a package was added, removed or changed version, branch, revision, repository or source kind. Always false outside update mode.'
   updatesAvailable:
-    description: 'Check mode only. true if a newer stable tag was found, false if a complete check found none, unknown otherwise.'
+    description: 'Check and publish modes. true if a newer stable tag was found, false if a complete check found none, unknown otherwise.'
   checkComplete:
-    description: 'Check mode only. true if every package could be compared with its highest stable Git tag, false otherwise.'
+    description: 'Check and publish modes. true if every package could be compared with its highest stable Git tag, false otherwise.'
   summary:
-    description: 'List of changes in update mode, newer tags and skipped packages in check mode or a package count in report and validate modes.'
+    description: 'Changes, release check results, package count or Dependabot job summary depending on mode.'
   html_report_path:
     description: 'Path to the generated HTML dependency report (only set when html_report_path input is provided)'
   sbom_path:
