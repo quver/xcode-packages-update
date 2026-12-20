@@ -55,9 +55,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Use the trusted main revision that started Publish. A recovered release
+      # can predate the tag script, so only use its SHA for history and tags.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.RELEASE_SHA }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Generate changelog
@@ -71,13 +73,14 @@ jobs:
             return execFileSync('git', args, { encoding: 'utf8' });
           }
 
+          const sha = process.env.RELEASE_SHA;
           let previous = '';
           try {
-            previous = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*.[0-9]*.[0-9]*', 'HEAD^').trim();
+            previous = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*.[0-9]*.[0-9]*', `${sha}^`).trim();
           } catch {
             // The first release has no earlier version tag.
           }
-          const revision = previous ? `${previous}..HEAD` : 'HEAD';
+          const revision = previous ? `${previous}..${sha}` : sha;
           const sections = new Map([
             ['feat', ['Features', []]],
             ['fix', ['Bug Fixes', []]],
@@ -107,15 +110,7 @@ jobs:
           JS
 
       - name: Publish the version tag
-        run: |
-          ref="refs/tags/v$VERSION"
-          existing=$(git ls-remote --refs origin "$ref")
-          if [[ -z "$existing" ]]; then
-            git push origin "$RELEASE_SHA:$ref"
-          elif [[ "$existing" != "$RELEASE_SHA"$'\t'"$ref" ]]; then
-            echo '::error::This release version already points to a different commit'
-            exit 1
-          fi
+        run: bash scripts/release-tags.sh publish
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
@@ -126,32 +121,4 @@ jobs:
           token: ${{ github.token }}
 
       - name: Promote floating version tags
-        run: |
-          major=${VERSION%%.*}
-          minor=${VERSION%.*}
-          for attempt in 1 2 3; do
-            refs=$(git ls-remote --refs --tags origin "refs/tags/v$major" "refs/tags/v$major.*")
-            versions=$(awk '$2 ~ /^refs\/tags\/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ {print $2}' <<< "$refs")
-            leases=()
-            updates=()
-            for alias in "v$major" "v$minor"; do
-              ref="refs/tags/$alias"
-              newest=$(awk -v prefix="$ref." 'index($0, prefix) == 1' <<< "$versions" | sort -V | tail -n 1)
-              if [[ "$newest" != "refs/tags/v$VERSION" ]]; then
-                continue
-              fi
-              current=$(awk -v ref="$ref" '$2 == ref {print $1}' <<< "$refs")
-              if [[ "$current" != "$RELEASE_SHA" ]]; then
-                leases+=("--force-with-lease=$ref:$current")
-                updates+=("$RELEASE_SHA:$ref")
-              fi
-            done
-            if ((${#updates[@]} == 0)); then
-              exit 0
-            fi
-            if git push --atomic "${leases[@]}" origin "${updates[@]}"; then
-              exit 0
-            fi
-            echo "Failed promotion attempt $attempt"
-          done
-          exit 1
+        run: bash scripts/release-tags.sh promote

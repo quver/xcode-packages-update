@@ -204,4 +204,60 @@ git clone -q --no-local --no-tags --single-branch --branch publish-fixture "$fix
         < <(cut -d '=' -f 2- "$GITHUB_OUTPUT") >/dev/null
 )
 
+expect_tag() {
+    local actual
+    actual=$(git -C "$fixture/origin.git" rev-parse --verify "refs/tags/$1")
+    if [[ "$actual" != "$2" ]]; then
+        echo "Expected $1 to point to $2, got $actual" >&2
+        exit 1
+    fi
+}
+
+tags="$scripts/release-tags.sh"
+export VERSION=5.2.0 RELEASE_SHA="$next_merge"
+expect_error 'Invalid release version' env VERSION=5.02.0 bash "$tags" publish
+expect_error 'Invalid release SHA' env RELEASE_SHA=HEAD bash "$tags" publish
+bash "$tags" publish
+bash "$tags" publish
+expect_error 'already points to a different commit' env RELEASE_SHA="$merge" bash "$tags" publish
+expect_error 'does not match the release SHA' env RELEASE_SHA="$merge" bash "$tags" promote
+expect_tag v5.2.0 "$next_merge"
+bash "$tags" promote
+bash "$tags" promote
+expect_tag v5 "$next_merge"
+expect_tag v5.2 "$next_merge"
+
+# A newer patch in an older minor line only moves that minor's alias.
+git push -q origin "$base:refs/tags/v5.1.9" "$base:refs/tags/v5.1" "$base:refs/tags/v5.1.11-rc"
+export VERSION=5.1.10 RELEASE_SHA="$merge"
+bash "$tags" publish
+expect_tag v5.1 "$base"
+bash "$tags" promote
+expect_tag v5.1.10 "$merge"
+expect_tag v5.1 "$merge"
+expect_tag v5 "$next_merge"
+
+# Publish v5.3.0 after the first ls-remote but before the push advertises refs.
+# The stale lease on v5 must reject both updates, including v5.2.
+export VERSION=5.2.1 RELEASE_SHA="$squashed"
+bash "$tags" publish
+cat > "$fixture/bin/race-receive-pack" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+if git -C "$1" show-ref --verify --quiet refs/tags/v5.3.0; then
+    git -C "$1" rev-parse refs/tags/v5.2 > "$GH_FIXTURE/before-retry"
+else
+    git -C "$1" update-ref refs/tags/v5.3.0 "$RACING_SHA"
+    git -C "$1" update-ref refs/tags/v5 "$RACING_SHA"
+fi
+exec git receive-pack "$@"
+STUB
+chmod +x "$fixture/bin/race-receive-pack"
+git config remote.origin.receivepack race-receive-pack
+RACING_SHA="$base" bash "$tags" promote
+[[ "$(cat "$GH_FIXTURE/before-retry")" == "$next_merge" ]]
+expect_tag v5.2 "$squashed"
+expect_tag v5 "$base"
+expect_tag v5.3.0 "$base"
+
 echo 'Release workflow checks passed.'
