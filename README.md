@@ -11,7 +11,7 @@
 
 </div>
 
-Update Swift Package Manager dependencies or validate the current pins with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. All modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
+Update Swift Package Manager dependencies or validate the current pins with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. Ask Dependabot to update Swift packages from a separate publishing job. All local modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
 
 ## Features
 
@@ -25,7 +25,7 @@ Update Swift Package Manager dependencies or validate the current pins with Xcod
 
 By default, `mode: update` runs Xcode on macOS and reports changes. The update examples use v5. For existing v4 workflows, see [the migration guide](#migrate-from-v4-to-v500).
 
-The development version adds `check`, `report` and `validate`. Pin the action to a commit that includes the mode you need. The published v5 action always runs an update.
+The development version adds `check`, `report`, `validate` and `publish`. Pin the action to a commit that includes the mode you need. The published v5 action always runs an update.
 
 ### Check for newer releases without Xcode
 
@@ -50,6 +50,59 @@ For a workspace, use `workspace_file` and `scheme` in place of `project_file`. R
 The Markdown `summary` lists newer tags and explains skipped packages. Branches, revisions, prereleases, unsupported sources, missing stable tags and failed Git lookups can leave the check incomplete. The action runs up to 128 lookups with at most eight in parallel, a 15-second timeout per lookup and a 30-second overall lookup budget. Results that exceed the Git output limits are discarded. Summaries longer than 64 KiB include an omitted-entry count. The HTML report lists all packages and the SBOM retains the pinned versions.
 
 Git tag lookups in both `check` and `update` inherit only `PATH`, `HOME`, `XDG_CONFIG_HOME` and `SSH_AUTH_SOCK`. On self-hosted runners, configure proxies and SSH through Git or SSH configuration files. Environment overrides such as `GIT_SSH_COMMAND` are ignored.
+
+### Ask Dependabot to update Swift packages
+
+Use `mode: publish` in a separate trusted job after `check`. The [Dependabot updates API](https://docs.github.com/en/rest/dependabot/updates) requires a matching `swift` entry in your repository's `.github/dependabot.yml`. Dependabot checks **every directory in that entry** and chooses versions using its own rules. A newer Git tag can be outside the allowed range. A completed job can have zero pull requests.
+
+Use a protected default branch on GitHub.com and a `schedule`, `push` or `workflow_dispatch` event. Replace both action references below with the same reviewed commit SHA containing these modes. Store a fine-grained token scoped to this repository with **Contents: write** as the protected environment secret `DEPENDABOT_UPDATES_TOKEN`, or supply a GitHub App installation token with that permission. Keep the write token out of the checkout and check job.
+
+```yaml
+name: Check Swift packages
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.packages.outputs.check_result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: quver/xcode-packages-update@REVIEWED_COMMIT_SHA
+        id: packages
+        with:
+          mode: check
+          project_file: MyApp.xcodeproj
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: dependency-updates
+    steps:
+      - uses: quver/xcode-packages-update@REVIEWED_COMMIT_SHA
+        id: updates
+        with:
+          mode: publish
+          update_provider: dependabot
+          check_result: ${{ needs.check.outputs.result }}
+          github_token: ${{ secrets.DEPENDABOT_UPDATES_TOKEN }}
+          dependabot_directory: /
+          dependabot_wait_seconds: 120
+```
+
+The example is manual so it can coexist with an existing Dependabot schedule. If you add a schedule to this workflow, coordinate it with the entry's schedule. For a multi-ecosystem group, use GitHub's [group endpoint](https://docs.github.com/en/rest/dependabot/updates#trigger-dependabot-version-updates-for-a-multi-ecosystem-group) separately.
+
+The publish job needs no checkout. It compares the repository, ref, SHA, run ID and attempt with the upstream result. These checks cannot authenticate user-supplied JSON or verify what the other job checked out. Pass the output directly from the trusted check job as shown. Rerun both jobs together.
+
+Only `updatesAvailable=true` triggers a request. A partial match still produces a warning. A result of `false` or `unknown` skips submission. The action submits once and never opens a fallback PR. By default it returns the first response. A positive wait budget enables polling. A polling failure, timeout or job error fails the step after exporting the last known job details. Check the job log before retrying an ambiguous request.
 
 ### Report on existing packages offline
 
@@ -213,29 +266,51 @@ Maintainers of this repository should also follow the [Release and Codecov envir
 
 ## Inputs
 
-| Input                         | Required                      | Default    | Description                                                                                                                                          |
-| ----------------------------- | ----------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`                        | No                            | `update`   | `update` resolves with Xcode. `validate` verifies the pins with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline. |
-| `project_file`                | Yes (if no `workspace_file`)  | —          | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                             |
-| `workspace_file`              | Yes (if no `project_file`)    | —          | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                             |
-| `scheme`                      | Yes (if `workspace_file` set) | —          | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                        |
-| `temporary_packages_dir_path` | No                            | `.spm-tmp` | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                                       |
-| `html_report_path`            | No                            | —          | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                               |
-| `sbom_path`                   | No                            | —          | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                        |
-| `development_packages`        | No                            | —          | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions.         |
+For `publish`, omit the project, workspace, scheme and report paths. Provide the publishing inputs in that job only.
+
+| Input                         | Required                       | Default        | Description                                                                                                                                                                        |
+| ----------------------------- | ------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`                        | No                             | `update`       | `update` resolves with Xcode. `validate` verifies the pins with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline. `publish` requests an update. |
+| `project_file`                | Local, unless `workspace_file` | —              | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                                                           |
+| `workspace_file`              | Local, unless `project_file`   | —              | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                                                           |
+| `scheme`                      | Yes (if `workspace_file` set)  | —              | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                                                      |
+| `temporary_packages_dir_path` | No                             | `.spm-tmp`     | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                                                                     |
+| `html_report_path`            | No                             | —              | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                                                             |
+| `sbom_path`                   | No                             | —              | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                                                      |
+| `development_packages`        | No                             | —              | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions.                                       |
+| `update_provider`             | Publish only                   | —              | Set to `dependabot`.                                                                                                                                                               |
+| `check_result`                | Publish only                   | —              | Pass the check output directly from the same workflow run and attempt.                                                                                                             |
+| `github_token`                | To request an update           | —              | GitHub token with Contents write permission in the target repository.                                                                                                              |
+| `dependabot_directory`        | No                             | `/`            | Directory covered by the Swift entry.                                                                                                                                              |
+| `dependabot_target_branch`    | No                             | Default branch | Match the entry's target branch.                                                                                                                                                   |
+| `dependabot_wait_seconds`     | No                             | `0`            | Poll for up to 600 seconds. Zero returns the first response.                                                                                                                       |
 
 Project paths, lockfiles, shared schemes, and report destinations must use ordinary files or directories. Workspace scheme discovery covers referenced projects inside the checkout. Use separate report paths clear of Xcode configuration files, lockfiles and runner command files. The action creates report parent directories as needed.
 
 ## Outputs
 
-| Output                | Description                                                                                                           |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` in check, report and validate modes.     |
-| `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check mode only)                                            |
-| `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check mode only)                    |
-| `summary`             | Changes in update mode, newer tags and skipped packages in check mode or a package count in report and validate modes |
-| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                                |
-| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                                    |
+| Output                | Description                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` outside update mode.          |
+| `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check and publish modes)                         |
+| `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check and publish modes) |
+| `summary`             | Changes, release check results, package count or Dependabot job summary depending on mode                  |
+| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                     |
+| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                         |
+
+### Publication outputs
+
+| Output                     | Description                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| `check_result`             | JSON from `check` containing both release flags and the GitHub workflow context           |
+| `dependabot_outcome`       | Initial submission response, either `started` (201), `existing` (202) or `finished` (200) |
+| `dependabot_job_id`        | Job identifier                                                                            |
+| `dependabot_job_url`       | GitHub job link                                                                           |
+| `dependabot_status`        | Last observed job status                                                                  |
+| `dependabot_pull_requests` | JSON array of PR numbers                                                                  |
+| `dependabot_errors`        | JSON array of sanitized job error codes. Unrecognized codes become `unknown_error`.       |
+
+Job outputs are absent when submission is skipped.
 
 ## HTML dependency report
 
@@ -246,7 +321,7 @@ When `html_report_path` is set, the action writes an HTML file with a full depen
 - **Latest available** — highest stable tag found through Git (update and check modes)
 - **Type** — `📦 App` or `🛠 Development` (see [Dev package classification](#dev-package-classification))
 - **Change** — `✨ added`, `🗑 removed`, `⬆ updated`, or blank (update mode only)
-- **Release check** — whether a newer tag is available or why a package was skipped (check mode only)
+- **Release check** — whether a newer tag is available or why a package was skipped (check and publish modes)
 
 Rows are colour-coded: green for added, yellow for updated, red with strikethrough for removed.
 

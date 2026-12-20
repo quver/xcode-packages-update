@@ -12,6 +12,7 @@ import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
 import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
 import { existingOwnedDirectory } from './temp-dir.js';
+import { checkResult, publish, setCheckOutputs } from './publish.js';
 import { validateLockfile } from './validate.js';
 
 interface ReportOutput {
@@ -159,8 +160,8 @@ function publishCheck(check: UpdateCheck): void {
             ? 'Update availability unknown.'
             : `Newer stable tags found: ${check.newerCount}.`;
     const header = `${availability} Skipped: ${skipped}. Project compatibility was not checked.`;
-    core.setOutput('updatesAvailable', check.updatesAvailable);
-    core.setOutput('checkComplete', String(check.checkComplete));
+    core.setOutput('check_result', checkResult(check));
+    setCheckOutputs(check);
     publishSummary(boundedSummary(checkLines(check), check.newerCount + skipped, 'package checks', header), false);
 }
 
@@ -223,8 +224,12 @@ async function resolvePackages(args: string[], scratchDirectory: string, validat
 
 export async function run(): Promise<void> {
     const mode = core.getInput('mode') || 'update';
+    if (mode === 'publish') return publish();
+    if (core.getInput('github_token') || core.getInput('update_provider') || core.getInput('check_result')) {
+        throw new Error('github_token, update_provider and check_result are only allowed in publish mode.');
+    }
     if (!['update', 'report', 'check', 'validate'].includes(mode))
-        throw new Error('mode must be update, report, check or validate.');
+        throw new Error('mode must be update, report, check, validate or publish.');
 
     const projectInput = core.getInput('project_file');
     const workspaceInput = core.getInput('workspace_file');

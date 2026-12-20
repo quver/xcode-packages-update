@@ -90,10 +90,16 @@ jobs:
           CHANGED: ${{ steps.check.outputs.dependenciesChanged }}
           AVAILABLE: ${{ steps.check.outputs.updatesAvailable }}
           COMPLETE: ${{ steps.check.outputs.checkComplete }}
+          RESULT: ${{ steps.check.outputs.check_result }}
         run: |
           test "$CHANGED" = false
           test "$AVAILABLE" = true
           test "$COMPLETE" = false
+          jq -e '
+            .repository == env.GITHUB_REPOSITORY and .sha == env.GITHUB_SHA and .ref == env.GITHUB_REF and
+            .runId == env.GITHUB_RUN_ID and .attempt == env.GITHUB_RUN_ATTEMPT and
+            .updatesAvailable == "true" and .checkComplete == false
+          ' <<< "$RESULT"
           grep -q '1.0.10' reports/check.html
           grep -q 'Skipped:' reports/check.html
           test -z "$(git status --porcelain -- tests/fixtures)"
