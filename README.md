@@ -11,7 +11,7 @@
 
 </div>
 
-A GitHub Action that resolves Xcode Swift Package Manager dependencies and reports what changed. It can generate an **HTML dependency report** and a **CycloneDX SBOM**.
+Update Swift Package Manager dependencies with Xcode or inspect the current `Package.resolved` offline. Both modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
 
 ## Features
 
@@ -23,7 +23,23 @@ A GitHub Action that resolves Xcode Swift Package Manager dependencies and repor
 
 ## Usage
 
-The examples target v5.0.0. For existing v4 workflows, see [the migration guide](#migrate-from-v4-to-v500).
+By default, `mode: update` runs Xcode on macOS and reports changes. The update examples use v5. For existing v4 workflows, see [the migration guide](#migrate-from-v4-to-v500).
+
+### Report on existing packages offline
+
+Use `mode: report` on Linux or macOS with a checked-out project or workspace. This mode requires a valid `Package.resolved` and leaves it untouched. The action reads local files only and runs neither Xcode nor Git.
+
+Report mode is available in the development version. Pin the action to a commit that includes it before using these inputs. The published v5 action always runs an update.
+
+```yaml
+with:
+  mode: report
+  project_file: 'MyApp.xcodeproj'
+  html_report_path: '${{ runner.temp }}/spm-report/deps.html'
+  sbom_path: '${{ runner.temp }}/spm-report/sbom.json'
+```
+
+For a workspace, replace `project_file` with `workspace_file` and `scheme`. Both report paths are optional. The action returns `dependenciesChanged=false` and a package count in `summary` even if you omit both paths. The offline HTML report shows pinned versions and package types. It omits release lookups, change comparisons and the graph inferred from cloned dependencies.
 
 ### With an Xcode project
 
@@ -160,22 +176,23 @@ Maintainers of this repository should also follow the [Release and Codecov envir
 
 | Input                         | Required                      | Default    | Description                                                                                                                                  |
 | ----------------------------- | ----------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`                        | No                            | `update`   | `update` resolves dependencies with Xcode. `report` reads the existing lockfile offline.                                                     |
 | `project_file`                | Yes (if no `workspace_file`)  | —          | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                     |
 | `workspace_file`              | Yes (if no `project_file`)    | —          | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                     |
 | `scheme`                      | Yes (if `workspace_file` set) | —          | Xcode scheme to use. Required with `workspace_file`. Must be a shared scheme.                                                                |
-| `temporary_packages_dir_path` | No                            | `.spm-tmp` | Base path inside the checkout for a fresh, per-run directory for cloned SwiftPM sources.                                                     |
+| `temporary_packages_dir_path` | No                            | `.spm-tmp` | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                               |
 | `html_report_path`            | No                            | —          | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                       |
 | `sbom_path`                   | No                            | —          | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                |
 | `development_packages`        | No                            | —          | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions. |
 
-Project paths, lockfiles, shared schemes, and report destinations must use ordinary files or directories. Workspace scheme discovery covers referenced projects inside the checkout. The action creates report parent directories as needed.
+Project paths, lockfiles, shared schemes, and report destinations must use ordinary files or directories. Workspace scheme discovery covers referenced projects inside the checkout. Use separate report paths clear of Xcode configuration files, lockfiles and runner command files. The action creates report parent directories as needed.
 
 ## Outputs
 
 | Output                | Description                                                                                                |
 | --------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `dependenciesChanged` | `'true'` if a package was added, removed, or changed version, branch, revision, repository, or source kind |
-| `summary`             | Human-readable list of changes, suitable for a PR body                                                     |
+| `summary`             | Human-readable list of changes in update mode or a package count in report mode                            |
 | `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                     |
 | `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                         |
 
@@ -184,13 +201,14 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 When `html_report_path` is set, the action writes an HTML file with a full dependency table. Each row shows:
 
 - **Package** — repository name, linked to the source URL
-- **Version** — installed version; for updated packages shown as `old → new`
+- **Version** — pinned version, shown as `old → new` for updated packages
+- **Latest available** — highest stable release found through Git (update mode only)
 - **Type** — `📦 App` or `🛠 Development` (see [Dev package classification](#dev-package-classification))
-- **Change** — `✨ added`, `🗑 removed`, `⬆ updated`, or blank
+- **Change** — `✨ added`, `🗑 removed`, `⬆ updated`, or blank (update mode only)
 
 Rows are colour-coded: green for added, yellow for updated, red with strikethrough for removed.
 
-The dependency graph works offline. It shows inferred relationships from the selected project or workspace and the resolved checkouts. Some relationships may be unavailable. Report links use HTTP(S) addresses with credentials and sensitive URL fields removed.
+Update mode can embed a dependency graph that works offline. It shows inferred relationships from the selected project or workspace and the resolved checkouts. Some relationships may be unavailable. Report links use HTTP(S) addresses with credentials and sensitive URL fields removed.
 
 ## CycloneDX SBOM
 
