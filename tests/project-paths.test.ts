@@ -41,8 +41,6 @@ test('discovers project paths with XML entities and both kinds of relative locat
         <Group><FileRef location="group:Literal&#x110000;&AMP;.xcodeproj"/></Group>
         <Group location="group:unused"/>
         <FileRef location="group:README.md"/>
-        <FileRef location="group:/External.xcodeproj"/>
-        <FileRef location="absolute:/External.xcodeproj"/>
         <FileRef/>
         <!-- <FileRef location="group:Missing.xcodeproj"/> -->
         <![CDATA[<FileRef location="group:Missing.xcodeproj"/>]]>
@@ -51,6 +49,40 @@ test('discovers project paths with XML entities and both kinds of relative locat
     const selected = selectXcodeContainer(root, workspace, 'Shared');
     expect(selected.args).toEqual(['-workspace', workspace, '-scheme', 'Shared']);
     expect(selected.getProjects()).toMatchObject({ projects: [nested, sibling, literal], complete: true });
+});
+
+test.each(['group:/External.xcodeproj', 'absolute:/External.xcodeproj', 'unsupported:App&#46;xcodeproj'])(
+    'marks a workspace with an unsupported project location %s as incomplete',
+    (location) => {
+        shareScheme();
+        const existing = directory('Available.xcodeproj');
+        metadata(`<Workspace>
+            <FileRef location="group:Available.xcodeproj"/>
+            <FileRef location="${location}"/>
+        </Workspace>`);
+        expect(selectXcodeContainer(root, workspace, 'Shared').getProjects()).toMatchObject({
+            projects: [existing],
+            complete: false
+        });
+    }
+);
+
+test('does not resolve relative children of unknown groups against the workspace', () => {
+    shareScheme();
+    directory('Nested/External.xcodeproj');
+    const sibling = directory('Known.xcodeproj');
+    metadata(`<Workspace>
+        <Group location="absolute:/External">
+            <Group location="group:Nested">
+                <FileRef location="group:External.xcodeproj"/>
+                <FileRef location="container:Known.xcodeproj"/>
+            </Group>
+        </Group>
+    </Workspace>`);
+    expect(selectXcodeContainer(root, workspace, 'Shared').getProjects()).toMatchObject({
+        projects: [sibling],
+        complete: false
+    });
 });
 
 test('marks workspace classification incomplete when a referenced project is missing', () => {

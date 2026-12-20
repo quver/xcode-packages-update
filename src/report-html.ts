@@ -99,6 +99,7 @@ ${rows.join('\n')}
 }
 
 interface HtmlReportOptions {
+    declarationsComplete?: boolean;
     offline?: boolean;
     check?: UpdateCheck;
 }
@@ -157,6 +158,7 @@ export function generateHtmlReport(
 </head>
 <body>
 <h1>Swift Package Dependencies</h1>
+${options.declarationsComplete === false ? '<p>Some project requirements could not be read or matched to a single resolved package. The table still lists the lockfile entries.</p>' : ''}
 <div class="meta">
   <span>📦 Total: ${total}</span>
   ${reportStatus(compare, options)}

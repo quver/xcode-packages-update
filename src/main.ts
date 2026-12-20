@@ -254,6 +254,7 @@ export async function run(): Promise<void> {
         const directory = update && existingOwnedDirectory(update.scratch);
         const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;
         const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {
+            declarationsComplete: scan.declarationsComplete,
             offline: mode === 'report',
             check
         });

@@ -252,6 +252,8 @@ The SBOM inventories SwiftPM lockfile pins. It can be consumed by CycloneDX tool
 
 ## Dev package classification
 
+The action reads remote Swift package requirements from both `project.pbxproj` and the newer JSON `project.xcproj` inside each selected `.xcodeproj`. It leaves both formats untouched. If project discovery is incomplete or a requirement cannot be read or matched to one pin, the HTML report flags the gap and still lists the resolved packages.
+
 The HTML report can identify packages linked only to test targets in the selected Xcode projects. Classification in the HTML report is an estimate based on project metadata. The SBOM requires an explicit list for exclusions.
 
 ### Manual override

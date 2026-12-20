@@ -1068,14 +1068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path11 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path12 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path11 && path11[0] !== "/") {
-          path11 = `/${path11}`;
+        if (path12 && path12[0] !== "/") {
+          path12 = `/${path12}`;
         }
-        return new URL(`${origin}${path11}`);
+        return new URL(`${origin}${path12}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -1491,74 +1491,74 @@ var require_diagnostics = __commonJS({
       const debuglog = fetchDebuglog.enabled ? fetchDebuglog : undiciDebugLog;
       diagnosticsChannel.channel("undici:client:beforeConnect").subscribe((evt) => {
         const {
-          connectParams: { version: version2, protocol, port, host }
+          connectParams: { version: version3, protocol, port, host }
         } = evt;
         debuglog(
           "connecting to %s using %s%s",
           `${host}${port ? `:${port}` : ""}`,
           protocol,
-          version2
+          version3
         );
       });
       diagnosticsChannel.channel("undici:client:connected").subscribe((evt) => {
         const {
-          connectParams: { version: version2, protocol, port, host }
+          connectParams: { version: version3, protocol, port, host }
         } = evt;
         debuglog(
           "connected to %s using %s%s",
           `${host}${port ? `:${port}` : ""}`,
           protocol,
-          version2
+          version3
         );
       });
       diagnosticsChannel.channel("undici:client:connectError").subscribe((evt) => {
         const {
-          connectParams: { version: version2, protocol, port, host },
+          connectParams: { version: version3, protocol, port, host },
           error: error2
         } = evt;
         debuglog(
           "connection to %s using %s%s errored - %s",
           `${host}${port ? `:${port}` : ""}`,
           protocol,
-          version2,
+          version3,
           error2.message
         );
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path11, origin }
+          request: { method, path: path12, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path11);
+        debuglog("sending request to %s %s/%s", method, origin, path12);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path11, origin },
+          request: { method, path: path12, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path11,
+          path12,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path11, origin }
+          request: { method, path: path12, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path11);
+        debuglog("trailers received from %s %s/%s", method, origin, path12);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path11, origin },
+          request: { method, path: path12, origin },
           error: error2
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path11,
+          path12,
           error2.message
         );
       });
@@ -1569,31 +1569,31 @@ var require_diagnostics = __commonJS({
         const debuglog = undiciDebugLog.enabled ? undiciDebugLog : websocketDebuglog;
         diagnosticsChannel.channel("undici:client:beforeConnect").subscribe((evt) => {
           const {
-            connectParams: { version: version2, protocol, port, host }
+            connectParams: { version: version3, protocol, port, host }
           } = evt;
           debuglog(
             "connecting to %s%s using %s%s",
             host,
             port ? `:${port}` : "",
             protocol,
-            version2
+            version3
           );
         });
         diagnosticsChannel.channel("undici:client:connected").subscribe((evt) => {
           const {
-            connectParams: { version: version2, protocol, port, host }
+            connectParams: { version: version3, protocol, port, host }
           } = evt;
           debuglog(
             "connected to %s%s using %s%s",
             host,
             port ? `:${port}` : "",
             protocol,
-            version2
+            version3
           );
         });
         diagnosticsChannel.channel("undici:client:connectError").subscribe((evt) => {
           const {
-            connectParams: { version: version2, protocol, port, host },
+            connectParams: { version: version3, protocol, port, host },
             error: error2
           } = evt;
           debuglog(
@@ -1601,15 +1601,15 @@ var require_diagnostics = __commonJS({
             host,
             port ? `:${port}` : "",
             protocol,
-            version2,
+            version3,
             error2.message
           );
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path11, origin }
+            request: { method, path: path12, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path11);
+          debuglog("sending request to %s %s/%s", method, origin, path12);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -1672,7 +1672,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path11,
+        path: path12,
         method,
         body,
         headers,
@@ -1687,11 +1687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path11 !== "string") {
+        if (typeof path12 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path11[0] !== "/" && !(path11.startsWith("http://") || path11.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path12[0] !== "/" && !(path12.startsWith("http://") || path12.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path11)) {
+        } else if (invalidPathRegex.test(path12)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -1757,7 +1757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path11, query) : path11;
+        this.path = query ? buildURL(path12, query) : path12;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -4849,8 +4849,8 @@ var require_util2 = __commonJS({
       }
       return values;
     }
-    function getDecodeSplit(name, list) {
-      const value = list.get(name, true);
+    function getDecodeSplit(name, list2) {
+      const value = list2.get(name, true);
       if (value === null) {
         return null;
       }
@@ -6462,7 +6462,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path11, host, upgrade, blocking, reset } = request;
+      const { method, path: path12, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -6543,7 +6543,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path11} HTTP/1.1\r
+      let header = `${method} ${path12} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -7072,7 +7072,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path11, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path12, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -7169,7 +7169,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path11;
+      headers[HTTP2_HEADER_PATH] = path12;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -7522,10 +7522,10 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path11 = search ? `${pathname}${search}` : pathname;
+        const path12 = search ? `${pathname}${search}` : pathname;
         const crossOrigin = !this.opts.origin || new URL(this.opts.origin).origin !== origin;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, crossOrigin);
-        this.opts.path = path11;
+        this.opts.path = path12;
         if (crossOrigin && this.opts.servername != null) {
           this.opts.servername = null;
         }
@@ -8767,10 +8767,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path11 = "/",
+          path: path12 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path11;
+        opts.path = origin + path12;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -10752,20 +10752,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path11) {
-      if (typeof path11 !== "string") {
-        return path11;
+    function safeUrl(path12) {
+      if (typeof path12 !== "string") {
+        return path12;
       }
-      const pathSegments = path11.split("?");
+      const pathSegments = path12.split("?");
       if (pathSegments.length !== 2) {
-        return path11;
+        return path12;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path11, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path11);
+    function matchKey(mockDispatch2, { path: path12, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path12);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -10787,7 +10787,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path11 }) => matchValue(safeUrl(path11), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path12 }) => matchValue(safeUrl(path12), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -10825,9 +10825,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path11, method, body, headers, query } = opts;
+      const { path: path12, method, body, headers, query } = opts;
       return {
-        path: path11,
+        path: path12,
         method,
         body,
         headers,
@@ -11290,10 +11290,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path11, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path12, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path11,
+            Path: path12,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -12297,9 +12297,9 @@ var require_headers = __commonJS({
       // https://fetch.spec.whatwg.org/#dom-headers-getsetcookie
       getSetCookie() {
         webidl.brandCheck(this, _Headers);
-        const list = this.#headersList.cookies;
-        if (list) {
-          return [...list];
+        const list2 = this.#headersList.cookies;
+        if (list2) {
+          return [...list2];
         }
         return [];
       }
@@ -12339,8 +12339,8 @@ var require_headers = __commonJS({
       static getHeadersList(o) {
         return o.#headersList;
       }
-      static setHeadersList(o, list) {
-        o.#headersList = list;
+      static setHeadersList(o, list2) {
+        o.#headersList = list2;
       }
     };
     var { getHeadersGuard, setHeadersGuard, getHeadersList, setHeadersList } = Headers2;
@@ -13308,13 +13308,13 @@ var require_request2 = __commonJS({
         if (this.signal.aborted) {
           ac.abort(this.signal.reason);
         } else {
-          let list = dependentControllerMap.get(this.signal);
-          if (list === void 0) {
-            list = /* @__PURE__ */ new Set();
-            dependentControllerMap.set(this.signal, list);
+          let list2 = dependentControllerMap.get(this.signal);
+          if (list2 === void 0) {
+            list2 = /* @__PURE__ */ new Set();
+            dependentControllerMap.set(this.signal, list2);
           }
           const acRef = new WeakRef(ac);
-          list.add(acRef);
+          list2.add(acRef);
           util.addAbortListener(
             ac.signal,
             buildAbort(acRef)
@@ -16181,9 +16181,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path11) {
-      for (let i = 0; i < path11.length; ++i) {
-        const code = path11.charCodeAt(i);
+    function validateCookiePath(path12) {
+      for (let i = 0; i < path12.length; ++i) {
+        const code = path12.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -19115,11 +19115,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path11 = opts.path;
+          let path12 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path11 = `/${path11}`;
+            path12 = `/${path12}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path11);
+          url = new URL(util.parseOrigin(url).origin + path12);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -19482,8 +19482,8 @@ var Summary = class {
    *
    * @returns {Summary} summary instance
    */
-  addRaw(text, addEOL = false) {
-    this._buffer += text;
+  addRaw(text2, addEOL = false) {
+    this._buffer += text2;
     return addEOL ? this.addEOL() : this;
   }
   /**
@@ -19579,10 +19579,10 @@ var Summary = class {
    *
    * @returns {Summary} summary instance
    */
-  addHeading(text, level) {
+  addHeading(text2, level) {
     const tag = `h${level}`;
     const allowedTag = ["h1", "h2", "h3", "h4", "h5", "h6"].includes(tag) ? tag : "h1";
-    const element = this.wrap(allowedTag, text);
+    const element = this.wrap(allowedTag, text2);
     return this.addRaw(element).addEOL();
   }
   /**
@@ -19611,9 +19611,9 @@ var Summary = class {
    *
    * @returns {Summary} summary instance
    */
-  addQuote(text, cite) {
+  addQuote(text2, cite) {
     const attrs = Object.assign({}, cite && { cite });
-    const element = this.wrap("blockquote", text, attrs);
+    const element = this.wrap("blockquote", text2, attrs);
     return this.addRaw(element).addEOL();
   }
   /**
@@ -19624,8 +19624,8 @@ var Summary = class {
    *
    * @returns {Summary} summary instance
    */
-  addLink(text, href) {
-    const element = this.wrap("a", text, { href });
+  addLink(text2, href) {
+    const element = this.wrap("a", text2, { href });
     return this.addRaw(element).addEOL();
   }
 };
@@ -20446,7 +20446,7 @@ function safePath(root, target, leaf, allowMissing = false) {
   }
   return current;
 }
-function readRegularText(file, maxBytes) {
+function readRegularText(file, maxBytes, preserveBOM = false) {
   const fd = import_fs2.default.openSync(file, import_fs2.default.constants.O_RDONLY | import_fs2.default.constants.O_NOFOLLOW | import_fs2.default.constants.O_NONBLOCK);
   try {
     const stat2 = import_fs2.default.fstatSync(fd);
@@ -20456,7 +20456,10 @@ function readRegularText(file, maxBytes) {
     let length = 0;
     while (length < buffer.length) {
       const count = import_fs2.default.readSync(fd, buffer, length, buffer.length - length, null);
-      if (count === 0) return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length));
+      if (count === 0)
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(
+          buffer.subarray(0, length)
+        );
       length += count;
     }
     throw new Error("File grew during the read.");
@@ -20725,11 +20728,19 @@ function inspectWorkspace(root, workspace, scheme) {
     }
     const group = groups[groups.length - 1];
     const location = /(?:^|\s)location\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
-    const [, kind, relative2] = /^(group|container):([\s\S]*)$/.exec(location?.[1] ?? location?.[2] ?? "") ?? [];
-    const decoded = relative2 === void 0 ? void 0 : decodeLocation(relative2);
-    const target = decoded !== void 0 && !import_path5.default.isAbsolute(decoded) ? import_path5.default.resolve(kind === "group" ? group : workspaceDir, decoded) : void 0;
-    if (tag === "Group" && !attributes.trimEnd().endsWith("/")) groups.push(target ?? group);
-    if (tag !== "FileRef" || !target || import_path5.default.extname(target) !== ".xcodeproj") continue;
+    const decoded = decodeLocation(location?.[1] ?? location?.[2] ?? "");
+    const [, kind, relative2] = /^(group|container):([\s\S]*)$/.exec(decoded) ?? [];
+    const base = kind === "group" ? group : workspaceDir;
+    const target = base && kind && !import_path5.default.isAbsolute(relative2) ? import_path5.default.resolve(base, relative2) : void 0;
+    if (tag === "Group") {
+      if (!attributes.trimEnd().endsWith("/")) groups.push(location ? target : group);
+      continue;
+    }
+    if (import_path5.default.extname(decoded) !== ".xcodeproj") continue;
+    if (!target) {
+      complete = false;
+      continue;
+    }
     const reportable = references++ < MAX_PROJECT_REFERENCES;
     if (!reportable) {
       complete = false;
@@ -20848,15 +20859,15 @@ function lookupVersion(repository, timeoutMs) {
     const timer = setTimeout(() => stop("Git lookup timed out"), timeoutMs);
     child2.stdout.on("data", (chunk) => {
       if (!allowChunk(chunk)) return;
-      const text = pending + chunk.toString("latin1");
+      const text2 = pending + chunk.toString("latin1");
       let start = 0;
-      let newline = text.indexOf("\n");
+      let newline = text2.indexOf("\n");
       while (newline !== -1 && !failure) {
-        processLine(text.slice(start, newline));
+        processLine(text2.slice(start, newline));
         start = newline + 1;
-        newline = text.indexOf("\n", start);
+        newline = text2.indexOf("\n", start);
       }
-      pending = text.slice(start);
+      pending = text2.slice(start);
       if (pending.length > MAX_LINE_BYTES) stop(OUTPUT_LIMIT);
     });
     child2.stderr.on("data", allowChunk);
@@ -20925,11 +20936,11 @@ async function checkPackageUpdates(packages) {
     } else if (!result || "reason" in result) {
       checks.set(identity, { status: "skipped", reason: result?.reason ?? "Lookup deadline exceeded" });
     } else {
-      const version2 = result.version.join(".");
+      const version3 = result.version.join(".");
       const newer = isNewer(result.version, current);
       if (newer) newerCount++;
-      latest.set(identity, version2);
-      checks.set(identity, { status: newer ? "newer" : "current", current: current.join("."), latest: version2 });
+      latest.set(identity, version3);
+      checks.set(identity, { status: newer ? "newer" : "current", current: current.join("."), latest: version3 });
     }
   }
   const checkComplete = latest.size === packages.size;
@@ -20944,29 +20955,167 @@ async function checkPackageUpdates(packages) {
 
 // src/report-graph.ts
 var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
+
+// src/project-declarations.ts
 var import_node_path = __toESM(require("node:path"), 1);
-var MAX_PROJECT_BYTES = 2 * 1024 * 1024;
-var MAX_MANIFEST_BYTES = 256 * 1024;
-var MAX_METADATA_BYTES = 8 * 1024 * 1024;
-var MAX_METADATA_FILES = 256;
-var MAX_TOKENS = 15e4;
-var MAX_EDGES = 4096;
-function readMetadata(root, file, limit, budget) {
-  if (budget.files <= 0 || budget.bytes <= 0) return void 0;
-  budget.files--;
-  try {
-    const target = safePath(root, file, "file");
-    const size = import_node_fs.default.lstatSync(target).size;
-    if (size > limit || size >= budget.bytes) return void 0;
-    budget.bytes -= size + 1;
-    return readRegularText(target, size);
-  } catch {
-    return void 0;
+function scalar(value) {
+  return value && "value" in value ? value : void 0;
+}
+function text(record, key) {
+  return scalar(record.get(key))?.value;
+}
+function list(record, key) {
+  const value = record.get(key);
+  if (value === void 0) return [];
+  if (!Array.isArray(value)) throw new Error("Invalid project list");
+  return value;
+}
+function version(value) {
+  const field = scalar(value);
+  if (!field || field.end - field.start !== field.value.length) return void 0;
+  return /^\d+(?:\.\d+){1,2}(?:[-+][\w.+-]+)?$/.test(field.value) ? field : void 0;
+}
+function requirement(rule, json) {
+  if (!(rule instanceof Map)) return void 0;
+  const kind = json ? rule.keys().next().value : text(rule, "kind");
+  const size = rule.size - (json ? 0 : 1);
+  if (size === 2) {
+    if (!json && kind !== "versionRange") return void 0;
+    const minimum = version(rule.get(json ? "version-range-min" : "minimumVersion"));
+    const maximum = version(rule.get(json ? "version-range-max" : "maximumVersion"));
+    if (minimum && maximum) return { kind: "versionRange", minimum, maximum };
+  }
+  if (size !== 1 || !kind) return void 0;
+  if (kind === "branch" || kind === "revision") {
+    const value = scalar(rule.get(kind));
+    return value?.value ? { kind, value } : void 0;
+  }
+  if (kind === (json ? "version" : "exactVersion")) {
+    const exact = version(rule.get("version"));
+    if (exact) return { kind: "exactVersion", version: exact };
+  } else if (json && kind === "version-range") {
+    const field = scalar(rule.get(kind));
+    if (!field || field.end - field.start !== field.value.length) return void 0;
+    const separator = field.value.indexOf("..<");
+    if (separator < 0) return void 0;
+    const end = field.start + separator;
+    const minimum = version({ value: field.value.slice(0, separator), start: field.start, end });
+    const maximum = version({ value: field.value.slice(separator + 3), start: end + 3, end: field.end });
+    if (minimum && maximum) return { kind: "versionRange", minimum, maximum };
+  } else {
+    const minimum = version(rule.get(json ? kind : "minimumVersion"));
+    if (!minimum) return void 0;
+    if (kind === (json ? "up-to-next-major-version" : "upToNextMajorVersion"))
+      return { kind: "upToNextMajorVersion", minimum };
+    if (kind === (json ? "up-to-next-minor-version" : "upToNextMinorVersion"))
+      return { kind: "upToNextMinorVersion", minimum };
   }
 }
+function addDeclaration(record, location, scan) {
+  const json = location.format === "xcproj";
+  const repository = text(record, json ? "repository" : "repositoryURL");
+  if (!repository) return void 0;
+  const source = repositoryGraphKey(repository);
+  if (!source) return void 0;
+  const rule = requirement(record.get(json ? "version" : "requirement"), json);
+  if (!rule) scan.declarationsComplete = false;
+  scan.direct.add(source);
+  scan.declarations.push({ ...location, repository, source, requirement: rule });
+  return source;
+}
+function addUsage(scan, source, type) {
+  const isTest = type === "com.apple.product-type.bundle.unit-test" || type === "com.apple.product-type.bundle.ui-testing";
+  (isTest ? scan.development : scan.application).add(source);
+}
+function pbxReferences(record, key) {
+  const ids = /* @__PURE__ */ new Set();
+  for (const item of list(record, key)) {
+    const id = scalar(item)?.value;
+    if (!id || ids.has(id)) throw new Error("Invalid project reference");
+    ids.add(id);
+  }
+  return ids;
+}
+function collectPbx(root, location, scan) {
+  const objects = root.get("objects");
+  if (!(objects instanceof Map)) return false;
+  const resolve2 = (id) => {
+    const object = id && objects.get(id);
+    return object instanceof Map ? object : void 0;
+  };
+  const project = resolve2(text(root, "rootObject"));
+  if (!project || text(project, "isa") !== "PBXProject") return false;
+  const sources = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  let complete = true;
+  for (const reference of pbxReferences(project, "packageReferences")) {
+    const record = resolve2(reference);
+    const source = record && text(record, "isa") === "XCRemoteSwiftPackageReference" && addDeclaration(record, location, scan);
+    if (!source || seen.has(source)) {
+      complete = false;
+      continue;
+    }
+    seen.add(source);
+    sources.set(reference, source);
+  }
+  for (const target of pbxReferences(project, "targets")) {
+    const record = resolve2(target);
+    if (!record || text(record, "isa") !== "PBXNativeTarget") continue;
+    for (const dependency of pbxReferences(record, "packageProductDependencies")) {
+      const product = resolve2(dependency);
+      if (!product || text(product, "isa") !== "XCSwiftPackageProductDependency") continue;
+      const reference = text(product, "package");
+      const source = reference && sources.get(reference);
+      if (source) addUsage(scan, source, text(record, "productType"));
+    }
+  }
+  return complete;
+}
+function collectJson(root, location, scan) {
+  const packages = list(root, "packages");
+  const targets = list(root, "targets");
+  const sources = /* @__PURE__ */ new Map();
+  let complete = true;
+  for (const entry of packages) {
+    if (!(entry instanceof Map) || text(entry, "kind") !== "remote") {
+      complete = false;
+      continue;
+    }
+    const source = addDeclaration(entry, location, scan);
+    const name = source && import_node_path.default.posix.basename(new URL(source).pathname).toLowerCase();
+    if (!source || !name || sources.has(name)) {
+      complete = false;
+      continue;
+    }
+    sources.set(name, source);
+  }
+  for (const target of targets) {
+    if (!(target instanceof Map)) return false;
+    const members = list(target, "package-product-members");
+    const dependencies = list(target, "dependencies");
+    const type = text(target, "full-product-type") ?? "com.apple.product-type." + text(target, "product-type");
+    for (const member of [
+      ...members,
+      ...dependencies.filter((item) => item instanceof Map && text(item, "kind") === "package")
+    ]) {
+      const name = member instanceof Map && text(member, "package");
+      const source = name && sources.get(name.toLowerCase());
+      if (!source) return false;
+      addUsage(scan, source, type);
+    }
+  }
+  return complete;
+}
+function collectProjectDeclarations(root, location, scan) {
+  return location.format === "xcproj" ? collectJson(root, location, scan) : collectPbx(root, location, scan);
+}
+
+// src/project-syntax.ts
+var MAX_TOKENS = 15e4;
 function lex(content, dialect) {
   const tokens = [];
-  const word = dialect === "pbx" ? /[\w.$/+<>-]/ : /[\w]/;
+  const word = dialect !== "swift" ? /[\w.$/+<>-]/ : /[\w]/;
   let position = 0;
   while (position < content.length) {
     if (tokens.length === MAX_TOKENS) return void 0;
@@ -21010,21 +21159,23 @@ function lex(content, dialect) {
         position++;
       }
       if (position >= content.length) return void 0;
-      tokens.push({ kind: "string", value: content.slice(start, position++), escaped });
+      tokens.push({ kind: "string", value: content.slice(start, position), start, end: position, escaped });
+      position++;
     } else if (word.test(character)) {
       const start = position - 1;
       while (position < content.length && word.test(content[position])) position++;
-      tokens.push({ kind: "word", value: content.slice(start, position) });
+      tokens.push({ kind: "word", value: content.slice(start, position), start, end: position });
     } else {
-      tokens.push({ kind: "punctuation", value: character });
+      tokens.push({ kind: "punctuation", value: character, start: position - 1, end: position });
     }
   }
   return tokens;
 }
-function parsePbxProject(content) {
-  const tokens = lex(content, "pbx");
+function parseProject(content, format) {
+  const tokens = lex(content, format);
   if (!tokens) return void 0;
   const input = tokens;
+  const json = format === "xcproj";
   let position = 0;
   function consume(symbol) {
     const token = input[position];
@@ -21032,26 +21183,37 @@ function parsePbxProject(content) {
     position++;
     return true;
   }
+  function scalar2(token) {
+    const { start, end, value } = token;
+    if (json) {
+      if (token.kind !== "string") throw new Error("Expected a JSON string");
+      return { start, end, value: JSON.parse(content.slice(start - 1, end + 1)) };
+    }
+    return { start, end, value: token.escaped ? value.replace(/\\(["\\])/g, "$1") : value };
+  }
   function readValue(depth) {
     if (depth > 48) throw new Error("Project metadata nested too deeply");
     if (consume("{")) {
       const dictionary = /* @__PURE__ */ new Map();
       while (!consume("}")) {
         const key = input[position++];
-        if (!key || key.kind === "punctuation" || !consume("=") || dictionary.has(key.value)) {
+        if (!key || key.kind === "punctuation" || !consume(json ? ":" : "="))
           throw new Error("Invalid project field");
-        }
-        dictionary.set(key.value, readValue(depth + 1));
-        if (!consume(";")) throw new Error("Invalid project field");
+        const name = scalar2(key).value;
+        if (dictionary.has(name)) throw new Error("Duplicate project field");
+        dictionary.set(name, readValue(depth + 1));
+        if (json && consume("}")) break;
+        if (!consume(json ? "," : ";")) throw new Error("Invalid project field");
       }
       return dictionary;
     }
-    if (consume("(")) {
+    if (consume(json ? "[" : "(")) {
       const array = [];
-      while (!consume(")")) {
+      const close = json ? "]" : ")";
+      while (!consume(close)) {
         array.push(readValue(depth + 1));
         if (!consume(",")) {
-          if (!consume(")")) throw new Error("Invalid project list");
+          if (!consume(close)) throw new Error("Invalid project list");
           break;
         }
       }
@@ -21059,7 +21221,11 @@ function parsePbxProject(content) {
     }
     const value = input[position++];
     if (!value || value.kind === "punctuation") throw new Error("Invalid project value");
-    return value.escaped ? value.value.replace(/\\(["\\])/g, "$1") : value.value;
+    if (json && value.kind === "word") {
+      JSON.parse(value.value);
+      return null;
+    }
+    return scalar2(value);
   }
   try {
     const root = readValue(0);
@@ -21068,66 +21234,58 @@ function parsePbxProject(content) {
     return void 0;
   }
 }
-function projectObject(objects, reference) {
-  const object = typeof reference === "string" ? objects.get(reference) : void 0;
-  return object instanceof Map ? object : void 0;
-}
-function collectProjectReferences(root, scan) {
-  const objects = root.get("objects");
-  if (!(objects instanceof Map)) return false;
-  const project = projectObject(objects, root.get("rootObject"));
-  if (project?.get("isa") !== "PBXProject") return false;
-  const refs = project.get("packageReferences");
-  const targets = project.get("targets");
-  if (refs !== void 0 && !Array.isArray(refs) || targets !== void 0 && !Array.isArray(targets))
-    return false;
-  const sourceByReference = /* @__PURE__ */ new Map();
-  let complete = true;
-  for (const reference of refs ?? []) {
-    const record = projectObject(objects, reference);
-    const location = record?.get("repositoryURL");
-    const source = typeof location === "string" ? repositoryGraphKey(location) : void 0;
-    if (record?.get("isa") !== "XCRemoteSwiftPackageReference" || !source) {
-      complete = false;
-      continue;
-    }
-    scan.direct.add(source);
-    sourceByReference.set(reference, source);
+
+// src/report-graph.ts
+var MAX_PROJECT_BYTES = 2 * 1024 * 1024;
+var MAX_MANIFEST_BYTES = 256 * 1024;
+var MAX_METADATA_BYTES = 8 * 1024 * 1024;
+var MAX_METADATA_FILES = 256;
+var MAX_EDGES = 4096;
+function readMetadata(root, file, limit, budget, preserveBOM = false) {
+  if (budget.files <= 0 || budget.bytes <= 0) return void 0;
+  budget.files--;
+  try {
+    const target = safePath(root, file, "file");
+    const size = import_node_fs.default.lstatSync(target).size;
+    if (size > limit || size >= budget.bytes) return void 0;
+    budget.bytes -= size + 1;
+    return readRegularText(target, size, preserveBOM);
+  } catch {
+    return void 0;
   }
-  for (const target of targets ?? []) {
-    const record = projectObject(objects, target);
-    if (record?.get("isa") !== "PBXNativeTarget") continue;
-    const dependencies = record.get("packageProductDependencies");
-    if (!Array.isArray(dependencies)) continue;
-    const productType = record.get("productType");
-    const matches = productType === "com.apple.product-type.bundle.unit-test" || productType === "com.apple.product-type.bundle.ui-testing" ? scan.development : scan.application;
-    for (const dependency of dependencies) {
-      const product = projectObject(objects, dependency);
-      if (product?.get("isa") !== "XCSwiftPackageProductDependency") continue;
-      const reference = product.get("package");
-      const source = reference === void 0 ? void 0 : sourceByReference.get(reference);
-      if (source) matches.add(source);
-    }
-  }
-  return complete;
 }
 function scanSelectedProjects(root, { projects, complete }) {
   const scan = {
     direct: /* @__PURE__ */ new Set(),
+    declarations: [],
+    declarationsComplete: true,
     development: /* @__PURE__ */ new Set(),
     application: /* @__PURE__ */ new Set(),
     complete: complete && projects.length > 0
   };
   const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
+  let visited = 0;
   for (const project of new Set(projects)) {
-    if (budget.files <= 0 || budget.bytes <= 0) {
+    if (++visited > MAX_METADATA_FILES || budget.bytes <= 0) {
       scan.complete = false;
       break;
     }
-    const content = readMetadata(root, import_node_path.default.join(project, "project.pbxproj"), MAX_PROJECT_BYTES, budget);
-    const projectInfo = content === void 0 ? void 0 : parsePbxProject(content);
-    if (!projectInfo || !collectProjectReferences(projectInfo, scan)) scan.complete = false;
+    try {
+      const directory = safePath(root, project, "directory");
+      const pbx = statIfPresent(import_node_path2.default.join(directory, "project.pbxproj"));
+      const json = statIfPresent(import_node_path2.default.join(directory, "project.xcproj"));
+      if (pbx && json) throw new Error("Ambiguous project format");
+      const format = json ? "xcproj" : "pbxproj";
+      const file = import_node_path2.default.join(directory, "project." + format);
+      const content = readMetadata(root, file, MAX_PROJECT_BYTES, budget, true);
+      const info2 = content === void 0 ? void 0 : parseProject(content, format);
+      if (!info2 || !collectProjectDeclarations(info2, { project: directory, file, format }, scan))
+        scan.complete = false;
+    } catch {
+      scan.complete = false;
+    }
   }
+  scan.declarationsComplete &&= scan.complete;
   return scan;
 }
 function classifyHtmlPackages(packages, scan, explicitDevelopment) {
@@ -21147,7 +21305,12 @@ function classifyHtmlPackages(packages, scan, explicitDevelopment) {
     const identity = sources.get(source);
     if (identity) direct.add(identity);
   }
-  return { development, direct, sources };
+  return {
+    development,
+    direct,
+    sources,
+    declarationsComplete: scan.declarationsComplete && direct.size === scan.direct.size
+  };
 }
 function manifestSources(content) {
   const tokens = lex(content, "swift");
@@ -21207,9 +21370,9 @@ function usesOnlyBaseManifest(directory) {
 function buildDependencyGraph(packages, { direct, sources }, checkoutsDir) {
   if (!packages.size) return void 0;
   const edges = /* @__PURE__ */ new Map();
-  const root = import_node_path.default.dirname(checkoutsDir);
+  const root = import_node_path2.default.dirname(checkoutsDir);
   const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
-  const content = readMetadata(root, import_node_path.default.join(root, "workspace-state.json"), MAX_PROJECT_BYTES, budget);
+  const content = readMetadata(root, import_node_path2.default.join(root, "workspace-state.json"), MAX_PROJECT_BYTES, budget);
   if (!content) return { direct, edges };
   const seen = /* @__PURE__ */ new Set();
   let edgeCount = 0;
@@ -21217,7 +21380,7 @@ function buildDependencyGraph(packages, { direct, sources }, checkoutsDir) {
     const { packageRef, state, subpath } = dependency;
     const identity = packageRef?.identity;
     const location = packageRef?.location;
-    if (typeof identity !== "string" || typeof location !== "string" || typeof subpath !== "string" || import_node_path.default.basename(subpath) !== subpath || subpath === "." || subpath === ".." || state?.name !== "sourceControlCheckout" && state?.name !== "checkout")
+    if (typeof identity !== "string" || typeof location !== "string" || typeof subpath !== "string" || import_node_path2.default.basename(subpath) !== subpath || subpath === "." || subpath === ".." || state?.name !== "sourceControlCheckout" && state?.name !== "checkout")
       continue;
     const packageInfo = packages.get(identity);
     const source = repositoryGraphKey(location);
@@ -21232,9 +21395,9 @@ function buildDependencyGraph(packages, { direct, sources }, checkoutsDir) {
     seen.add(identity);
     if (edgeCount === MAX_EDGES) continue;
     try {
-      const directory = safePath(root, import_node_path.default.join(checkoutsDir, subpath), "directory");
+      const directory = safePath(root, import_node_path2.default.join(checkoutsDir, subpath), "directory");
       if (!usesOnlyBaseManifest(directory)) continue;
-      const manifest = readMetadata(root, import_node_path.default.join(directory, "Package.swift"), MAX_MANIFEST_BYTES, budget);
+      const manifest = readMetadata(root, import_node_path2.default.join(directory, "Package.swift"), MAX_MANIFEST_BYTES, budget);
       if (!manifest) continue;
       const children = /* @__PURE__ */ new Set();
       for (const reference of manifestSources(manifest)) {
@@ -21305,8 +21468,8 @@ function versionCell(pin) {
   }
   return escapeHtml((pin.after ?? pin.before).version);
 }
-function latestCell(version2) {
-  return version2 ? `<code>${escapeHtml(version2)}</code>` : "\u2014";
+function latestCell(version3) {
+  return version3 ? `<code>${escapeHtml(version3)}</code>` : "\u2014";
 }
 function checkCell(result) {
   if (result.status === "skipped") return `Skipped: ${escapeHtml(result.reason)}`;
@@ -21320,8 +21483,8 @@ function urlCell(identity, currentUrl) {
 function renderGraph(graph, packages) {
   function node(identity) {
     const direct = graph.direct.has(identity);
-    const version2 = packages.get(identity)?.version;
-    const label = version2 ? `${identity} ${version2}` : identity;
+    const version3 = packages.get(identity)?.version;
+    const label = version3 ? `${identity} ${version3}` : identity;
     const shortLabel = label.length > 160 ? `${label.slice(0, 157)}\u2026` : label;
     return `<span class="node${direct ? " direct" : ""}">${escapeHtml(shortLabel)}</span>`;
   }
@@ -21375,6 +21538,7 @@ function generateHtmlReport(compare, devPackages = /* @__PURE__ */ new Set(), la
 </head>
 <body>
 <h1>Swift Package Dependencies</h1>
+${options.declarationsComplete === false ? "<p>Some project requirements could not be read or matched to a single resolved package. The table still lists the lockfile entries.</p>" : ""}
 <div class="meta">
   <span>\u{1F4E6} Total: ${total}</span>
   ${reportStatus(compare, options)}
@@ -21406,13 +21570,13 @@ function escapeHtml(str) {
 var import_crypto = require("crypto");
 
 // package.json
-var version = "5.0.0";
+var version2 = "5.0.0";
 
 // src/report-sbom.ts
 function encodePurlPart(part) {
   return encodeURIComponent(part).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%3A/g, ":");
 }
-function swiftCoordinates(source, version2) {
+function swiftCoordinates(source, version3) {
   if (!source || source.port || source.search || source.hash) return void 0;
   try {
     const repositoryPath = source.pathname.replace(/\/+$/, "").slice(1);
@@ -21425,7 +21589,7 @@ function swiftCoordinates(source, version2) {
     return {
       group: namespace.join("/"),
       name,
-      purl: `pkg:swift/${coordinate}${version2 ? `@${encodePurlPart(version2)}` : ""}`
+      purl: `pkg:swift/${coordinate}${version3 ? `@${encodePurlPart(version3)}` : ""}`
     };
   } catch {
     return void 0;
@@ -21433,16 +21597,16 @@ function swiftCoordinates(source, version2) {
 }
 function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
   const components = [...afterInfo.entries()].map(([identity, info2]) => {
-    const version2 = info2.state ? info2.state.version : info2.version;
+    const version3 = info2.state ? info2.state.version : info2.version;
     const { branch, revision } = info2.state ?? {};
     const source = parseRepositoryUrl(info2.url);
-    const coordinates = info2.kind === "registry" ? void 0 : swiftCoordinates(source, version2);
+    const coordinates = info2.kind === "registry" ? void 0 : swiftCoordinates(source, version3);
     const url = redactRepositoryUrl(source);
     return {
       type: "library",
       name: coordinates?.name ?? identity,
       group: coordinates?.group,
-      version: version2 || void 0,
+      version: version3 || void 0,
       scope: devPackages.has(identity) ? "excluded" : "required",
       purl: coordinates?.purl,
       ...url ? { externalReferences: [{ type: "vcs", url }] } : {},
@@ -21457,7 +21621,7 @@ function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
     version: 1,
     metadata: {
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-      tools: [{ name: "xcode-packages-update", version }]
+      tools: [{ name: "xcode-packages-update", version: version2 }]
     },
     components
   };
@@ -21521,17 +21685,17 @@ function logText(value) {
   return visibleText(value).replaceAll("##[", "\\u{23}#[");
 }
 function markdownField(value) {
-  const text = visibleText(value);
-  if (!text.trim()) return "\u2014";
+  const text2 = visibleText(value);
+  if (!text2.trim()) return "\u2014";
   let length = 1;
-  for (const run2 of text.matchAll(/`+/g)) length = Math.max(length, run2[0].length + 1);
+  for (const run2 of text2.matchAll(/`+/g)) length = Math.max(length, run2[0].length + 1);
   const fence = "`".repeat(length);
-  return `${fence} ${text} ${fence}`;
+  return `${fence} ${text2} ${fence}`;
 }
 function summaryVersion(pin) {
-  const version2 = markdownField((pin.after ?? pin.before).version);
-  if (pin.status !== "updated") return version2;
-  const transition = `${markdownField(pin.before.version)} \u2192 ${version2}`;
+  const version3 = markdownField((pin.after ?? pin.before).version);
+  if (pin.status !== "updated") return version3;
+  const transition = `${markdownField(pin.before.version)} \u2192 ${version3}`;
   if (pin.before.version !== pin.after.version) return transition;
   const fields = pin.reasons.map((field) => field === "kind" ? "source kind" : field);
   return `${transition} (${fields.join(" and ")} changed)`;
@@ -21668,6 +21832,7 @@ async function run() {
     const directory = update && existingOwnedDirectory(update.scratch);
     const graph = directory ? buildDependencyGraph(after, scan, import_path6.default.join(directory, "checkouts")) : void 0;
     const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {
+      declarationsComplete: scan.declarationsComplete,
       offline: mode === "report",
       check
     });

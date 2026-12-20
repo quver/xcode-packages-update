@@ -450,6 +450,25 @@ describe('report publication', () => {
     const appLocation = 'https://example.test/owner/example.git';
     const testLocation = 'https://example.test/owner/test-helpers.git';
 
+    test('matches a JSON project requirement to its pin without modifying the project', async () => {
+        const file = path.join(project, 'project.xcproj');
+        const metadata = `{
+            "packages": [
+                { "kind": "remote", "repository": "${appLocation}", "version": { "up-to-next-major-version": "1.0.0", }, },
+            ],
+            "targets": [],
+        }`;
+        write(file, metadata);
+        inputs.set('html_report_path', 'report.html');
+
+        await run();
+
+        const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+        expect(html).toContain('<span class="node direct">example 1.0.0</span>');
+        expect(html).not.toContain('Some project requirements');
+        expect(fs.readFileSync(file, 'utf8')).toBe(metadata);
+    });
+
     function projectWithAppAndTestPackages() {
         write(
             path.join(project, 'project.pbxproj'),
@@ -757,6 +776,7 @@ describe('report publication', () => {
             await run();
 
             const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+            expect(html).toContain('Some project requirements could not be read');
             expect(packageRow(html, 'test-helpers')).toContain(badge);
             expect(html).toContain('<span class="node direct">test-helpers 2.0.0</span>');
         }
