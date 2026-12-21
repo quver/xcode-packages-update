@@ -23,9 +23,15 @@ Update Swift Package Manager dependencies or validate the current pins with Xcod
 
 ## Usage
 
-By default, `mode: update` runs Xcode on macOS and reports changes. The update examples use v5. For existing v4 workflows, see [the migration guide](#migrate-from-v4-to-v500).
+For v6 features, pin the action to a reviewed commit that includes them. The [v5 release](https://github.com/quver/xcode-packages-update/releases/tag/v5.0.0) always runs an update. See [Migrate from v5 to v6](#migrate-from-v5-to-v6) before changing an existing workflow.
 
-The development version adds `check`, `report`, `validate` and `publish`. Pin the action to a commit that includes the mode you need. The published v5 action always runs an update.
+| Mode               | Ubuntu | macOS          | Purpose                                                                                  |
+| ------------------ | ------ | -------------- | ---------------------------------------------------------------------------------------- |
+| `report`           | Yes    | Yes            | Read existing pins offline and optionally write HTML and an SBOM.                        |
+| `check`            | Yes    | Yes            | Query Git tags and preview changes without modifying the project.                        |
+| `validate`         | No     | Xcode required | Verify the existing pins in an isolated copy.                                            |
+| `update` (default) | No     | Xcode required | Resolve packages and optionally edit version requirements.                               |
+| `publish`          | Yes    | Yes            | Submit the committed graph, request Dependabot updates or publish an Xcode-validated PR. |
 
 ### Check for newer releases without Xcode
 
@@ -292,6 +298,10 @@ For a project, use `project_file` alone. The action runs `xcodebuild -resolvePac
 
 Validation copies only the lockfile, workspace metadata, selected shared scheme and project definitions (`project.pbxproj` or `project.xcproj`). Keep workspace references relative to the checkout and limit them to Xcode projects. Local packages, nested projects and external `.xcconfig` files are unsupported. The isolated copy excludes project-local SwiftPM configuration such as mirrors. Use a runner with `RUNNER_TEMP` outside the checkout.
 
+## Existing v5 workflows
+
+These lockfile-only examples use `@v5` on macOS. For v6, see the [migration guide](#migrate-from-v5-to-v6) and [native PR workflow](#open-a-native-swift-package-pr).
+
 ### With an Xcode project
 
 ```yaml
@@ -386,9 +396,38 @@ jobs:
             ${{ steps.spm.outputs.sbom_path }}
 ```
 
+## Migrate from v5 to v6
+
+Keep your macOS runner and existing project or workspace inputs for a lockfile-only update. Replace `REVIEWED_COMMIT_SHA` with the full commit SHA you reviewed. This example spells out the v6 defaults.
+
+```yaml
+jobs:
+  update:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: quver/xcode-packages-update@REVIEWED_COMMIT_SHA
+        id: packages
+        with:
+          mode: update
+          update_strategy: lockfile
+          project_file: MyApp.xcodeproj
+```
+
+- **Read-only workflows.** Choose `mode: report` to inventory existing pins or `mode: check` to look for releases. Both can run on Ubuntu. Treat `updatesAvailable: unknown` or `checkComplete: false` as an incomplete check. Use `mode: validate` on macOS to verify a PR's pins.
+- **Project edits.** Start with a [preview](#preview-requirement-changes) before enabling a strategy such as `minimum` in `update`. A higher minimum can exclude older releases even when the pinned version stays the same. If you have your own PR step, include the edited project files and use `if: steps.packages.outputs.dependenciesChanged == 'true' || steps.packages.outputs.requirementsChanged == 'true'`.
+- **Permissions.** Keep `contents: read` for checkout and run local modes without a write token. Publishing is off by default. Give only a separate trusted `publish` job a token with `contents: write`. Native PRs also require `pull-requests: write`.
+- **Scheduling.** Choose one updater per project. If you switch to native PRs, remove the old PR step and disable overlapping Dependabot version updates for that project. If you keep Dependabot, manage its schedule and rules in `dependabot.yml`. Dependency submission can run alongside either provider.
+
+**Rollback.** Restore the previous workflow, including its macOS runner, permissions and pinned action SHA. For v5.0.0, use `quver/xcode-packages-update@50ecd7eb0bbc6b7da282da1c02f57c85168af0fa`. Remove v6-only jobs and inputs first. Switching a read-only step directly to v5 would run an update. Revert any unwanted project and lockfile changes together in a separate commit.
+
 ## Migrate from v4 to v5.0.0
 
-After v5.0.0 is published, update the action reference from `quver/xcode-packages-update@v4` to `quver/xcode-packages-update@v5`.
+Update the action reference from `quver/xcode-packages-update@v4` to `quver/xcode-packages-update@v5`.
 
 ### Project and report paths
 

@@ -29,6 +29,7 @@ let lockfile: string;
 
 beforeEach(() => {
     vi.resetAllMocks();
+    vi.spyOn(os, 'platform').mockReturnValue('darwin');
     state.clear();
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xcode-post-test-')));
     checkout = path.join(root, 'checkout');

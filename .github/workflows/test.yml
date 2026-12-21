@@ -29,6 +29,19 @@ jobs:
 
       - run: bash tests/release-workflows.sh
 
+      - name: Reject Xcode modes on Ubuntu before touching the lockfile
+        env:
+          INPUT_PROJECT_FILE: tests/fixtures/TestApp/TestApp.xcodeproj
+        run: |
+          for mode in update validate; do
+            if INPUT_MODE="$mode" node dist/main/index.cjs > "$RUNNER_TEMP/$mode.log" 2>&1; then
+              echo "::error::Unexpected success for $mode on Linux"
+              exit 1
+            fi
+            grep -Fq "mode $mode requires macOS and Xcode." "$RUNNER_TEMP/$mode.log"
+          done
+          test -z "$(git status --porcelain -- tests/fixtures)"
+
       - name: Report on a project without Xcode
         id: project
         uses: ./
@@ -306,8 +319,10 @@ jobs:
       - name: Verify outputs
         env:
           DEPENDENCIES_CHANGED: ${{ steps.resolve.outputs.dependenciesChanged }}
+          REQUIREMENTS_CHANGED: ${{ steps.resolve.outputs.requirementsChanged }}
           SUMMARY: ${{ steps.resolve.outputs.summary }}
         run: |
+          test "$REQUIREMENTS_CHANGED" = false
           if [ "${DEPENDENCIES_CHANGED}" != "true" ]; then
             echo "::error::Expected dependenciesChanged to be 'true'"
             exit 1
@@ -364,6 +379,105 @@ jobs:
         run: |
           test "$CHANGED" = false
           cmp "$LOCKFILE" "$RUNNER_TEMP/resolved-before-validation"
+
+      # Exercise both formats on the existing Xcode 27.2 runners. Keep the resolved lockfile
+      # so the first run changes only the requirement and a second run has nothing to do.
+      - name: Prepare copies of the resolved fixtures
+        if: matrix.toolchain.xcode == '27.2'
+        id: copy
+        env:
+          PROJECT: ${{ matrix.project_file }}
+          WORKSPACE: ${{ matrix.workspace_file }}
+          LOCKFILE: ${{ matrix.lockfile }}
+        run: |
+          mkdir -p copy/tests
+          cp -R tests/fixtures copy/tests/
+          if [ -n "$PROJECT" ]; then
+            echo "project=copy/$PROJECT" >> "$GITHUB_OUTPUT"
+            xcodebuild -project "copy/$PROJECT" -convert-project "Xcode Project"
+            definition="$PROJECT/project.xcproj"
+          else
+            echo "workspace=copy/$WORKSPACE" >> "$GITHUB_OUTPUT"
+            definition="tests/fixtures/TestWorkspce/TestWorkspce.xcodeproj/project.pbxproj"
+          fi
+          cmp "copy/$LOCKFILE" "$LOCKFILE"
+          cp -R copy "$RUNNER_TEMP/expected"
+          version=$(jq -er '.pins[] | select(.identity == "swift-algorithms") | .state.version' "$LOCKFILE")
+          test "$version" != 1.0.0
+          sed -E "/minimumVersion|up-to-next-major-version/s/1[.]0[.]0/$version/" \
+            "copy/$definition" > "$RUNNER_TEMP/expected/$definition"
+          grep -F "$version" "$RUNNER_TEMP/expected/$definition"
+
+      - name: Raise the minimum to the existing pin and prepare a native proposal
+        if: matrix.toolchain.xcode == '27.2'
+        id: minimum
+        uses: ./
+        with: &minimum
+          mode: update
+          update_strategy: minimum
+          project_file: ${{ steps.copy.outputs.project }}
+          workspace_file: ${{ steps.copy.outputs.workspace }}
+          scheme: ${{ matrix.scheme }}
+          native_proposal_path: ${{ runner.temp }}/proposal.json
+
+      - name: Check the exact edit and the proposal for the publishing job
+        if: matrix.toolchain.xcode == '27.2'
+        env:
+          CHANGED: ${{ steps.minimum.outputs.dependenciesChanged }}
+          EDITED: ${{ steps.minimum.outputs.requirementsChanged }}
+          DIGEST: ${{ steps.minimum.outputs.native_proposal_sha256 }}
+          LOCKFILE: copy/${{ matrix.lockfile }}
+        run: |
+          test "$CHANGED" = false
+          test "$EDITED" = true
+          diff -r "$RUNNER_TEMP/expected" copy
+          proposal="$RUNNER_TEMP/proposal.json"
+          test "$(shasum -a 256 "$proposal" | cut -d ' ' -f1)" = "$DIGEST"
+          jq -e --rawfile resolved "$LOCKFILE" \
+            '.lockfile == env.LOCKFILE and .resolved == $resolved' "$proposal"
+
+      - name: Repeat the update on the same copy
+        if: matrix.toolchain.xcode == '27.2'
+        id: repeat
+        uses: ./
+        with: *minimum
+
+      - name: Check idempotence and restore the stale pin on the copy
+        if: matrix.toolchain.xcode == '27.2'
+        env:
+          CHANGED: ${{ steps.repeat.outputs.dependenciesChanged }}
+          EDITED: ${{ steps.repeat.outputs.requirementsChanged }}
+          LOCKFILE: ${{ matrix.lockfile }}
+        run: |
+          test "$CHANGED" = false
+          test "$EDITED" = false
+          diff -r "$RUNNER_TEMP/expected" copy
+          git show "$GITHUB_SHA:$LOCKFILE" > "copy/$LOCKFILE"
+          cp "copy/$LOCKFILE" "$RUNNER_TEMP/expected/$LOCKFILE"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.toolchain.xcode == '27.2'
+        with:
+          node-version: '24'
+
+      - name: Require Xcode to reject pins below the new minimum without modifying the copy
+        if: matrix.toolchain.xcode == '27.2'
+        env:
+          INPUT_MODE: validate
+          INPUT_PROJECT_FILE: ${{ steps.copy.outputs.project }}
+          INPUT_WORKSPACE_FILE: ${{ steps.copy.outputs.workspace }}
+          INPUT_SCHEME: ${{ matrix.scheme }}
+        run: |
+          log="$RUNNER_TEMP/stale.log"
+          if node dist/main/index.cjs > "$log" 2>&1; then
+            echo "::error::Xcode accepted a pin below the minimum"
+            exit 1
+          fi
+          if ! grep -Eiq 'out-of-date resolved file|automatic (dependency )?resolution is disabled|not up-to-date' "$log"; then
+            tail -40 "$log"
+            exit 1
+          fi
+          diff -r "$RUNNER_TEMP/expected" copy
 
   lint:
     runs-on: ubuntu-latest

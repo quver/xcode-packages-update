@@ -66,6 +66,7 @@ beforeEach(() => {
     outputs.clear();
     state.clear();
     vi.resetAllMocks();
+    vi.spyOn(os, 'platform').mockReturnValue('darwin');
     temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xcode-action-test-')));
     checkout = path.join(temporary, 'checkout');
     runner = path.join(temporary, 'runner');
