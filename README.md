@@ -79,6 +79,29 @@ The action considers every declaration for a shared pin. It skips inconsistent p
 
 The latest tag, `updatesAvailable`, `checkComplete` and `check_result` continue to describe the full release check. Choosing a strategy affects only the preview and leaves Dependabot's own update policy in effect. Outside `check`, only `lockfile` is supported.
 
+### Limit release checks and updates
+
+Both rules are optional. Use package identities from `Package.resolved` for `ignored_packages` and copy complete repository locations from the same file into `allowed_sources`. Include transitive packages.
+
+```yaml
+with:
+  mode: update
+  project_file: MyApp.xcodeproj
+  ignored_packages: swift-numerics
+  allowed_sources: |
+    https://github.com/apple/swift-algorithms
+    https://github.com/apple/swift-numerics
+    https://github.com/apple/swift-numerics.git
+```
+
+- `ignored_packages` accepts comma- or newline-separated identities, ignoring case. Adding, removing or changing an ignored pin, even just its revision, blocks the entire update. Ignored packages stay in the HTML report and SBOM.
+- `allowed_sources` accepts one Git location per line. Each must match exactly, including protocol, host, port, path, case and any `.git` suffix. List both spellings if Xcode uses both. SSH usernames are supported. Omit credentials, queries and fragments. Every pin in the proposed lockfile must use a listed source, including ignored and transitive pins.
+- In `check`, the action skips ignored and unlisted packages before querying Git or proposing changes. Skipped packages make the check incomplete. The same filters apply to release lookups in the update report.
+
+With either rule set, `update` resolves a temporary copy in `RUNNER_TEMP` and rejects source changes for existing package identities. Xcode must validate the proposed lockfile unchanged before the action replaces the original. This requires an existing lockfile and the same [project layout as validation](#validate-pinned-versions-with-xcode).
+
+These rules apply to the action's Git lookups and proposed updates. They do not restrict network access by Xcode, Git redirects or local Git configuration. Configure Dependabot separately in `.github/dependabot.yml`.
+
 ### Ask Dependabot to update Swift packages
 
 Use `mode: publish` in a separate trusted job after `check`. The [Dependabot updates API](https://docs.github.com/en/rest/dependabot/updates) requires a matching `swift` entry in your repository's `.github/dependabot.yml`. Dependabot checks **every directory in that entry** and chooses versions using its own rules. A newer Git tag can be outside the allowed range. A completed job can have zero pull requests.
@@ -322,7 +345,9 @@ Choose exactly one project or workspace for local modes and for dependency submi
 | `workspace_file`              | Local, unless `project_file`   | —              | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                                                           |
 | `scheme`                      | Local workspace only           | —              | Shared Xcode scheme. Required with `workspace_file` outside publish mode.                                                                                                          |
 | `update_strategy`             | No                             | `lockfile`     | In `check`, preview requirement changes with `minimum`, `patch`, `minor` or `major`.                                                                                               |
-| `temporary_packages_dir_path` | No                             | `.spm-tmp`     | Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.                                                                                     |
+| `ignored_packages`            | No                             | —              | Package identities to skip in Git lookups and keep unchanged in updates.                                                                                                           |
+| `allowed_sources`             | No                             | —              | Exact Git locations for tag lookups and resolved pins, one per line.                                                                                                               |
+| `temporary_packages_dir_path` | No                             | `.spm-tmp`     | Base path inside the checkout for cloned SwiftPM sources. Isolated updates use `RUNNER_TEMP`.                                                                                      |
 | `html_report_path`            | No                             | —              | Output path for the HTML report, inside the checkout or `RUNNER_TEMP`.                                                                                                             |
 | `sbom_path`                   | No                             | —              | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                                                      |
 | `development_packages`        | No                             | —              | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions.                                       |

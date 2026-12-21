@@ -4,6 +4,8 @@ import path from 'path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ExecOptions } from '@actions/exec';
 import { run } from '../src/main.js';
+import { comparePackages } from '../src/packages.js';
+import { assertUpdatePolicy } from '../src/update-policy.js';
 import { run as post } from '../src/post.js';
 
 const { exec, latest, info, inputs, outputs, state } = vi.hoisted(() => ({
@@ -373,3 +375,149 @@ test('accepts a project with an apostrophe in a double-quoted scheme reference',
     expect(exec).toHaveBeenCalledOnce();
     expect(fs.readdirSync(runner)).toEqual([]);
 });
+
+const sources = 'https://github.com/apple/swift-algorithms\nhttps://github.com/apple/swift-numerics';
+
+function propose(content: string): void {
+    inputs.set('mode', 'update');
+    const original = fs.readFileSync(lockfile);
+    exec.mockImplementationOnce(async (_command, args, { cwd, env }) => {
+        expect(args).not.toContain('-disableAutomaticPackageResolution');
+        expect(env).not.toHaveProperty('GITHUB_TOKEN');
+        expect(fs.readFileSync(lockfile)).toEqual(original);
+        const copy = path.join(cwd!, path.relative(checkout, lockfile));
+        expect(fs.existsSync(copy)).toBe(false);
+        fs.writeFileSync(copy, content);
+        return 0;
+    });
+}
+
+test('accepts a strictly validated update while keeping the ignored transitive pin in reports', async () => {
+    useWorkspace();
+    const original = fs.readFileSync(lockfile, 'utf8');
+    const changed = original.replace('"1.0.0"', '"1.0.1"');
+    inputs.set('ignored_packages', 'SWIFT-numerics');
+    inputs.set('allowed_sources', sources);
+    inputs.set('sbom_path', 'sbom.json');
+    inputs.set('html_report_path', 'report.html');
+    latest.mockResolvedValue(new Map());
+    propose(changed);
+    exec.mockImplementationOnce(async (_command, args, { cwd }) => {
+        expect(args).toContain('-disableAutomaticPackageResolution');
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+        expect(fs.readFileSync(path.join(cwd!, workspace, pins), 'utf8')).toBe(changed);
+        return 0;
+    });
+    await run();
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(outputs.get('dependenciesChanged')).toBe('true');
+    expect(latest.mock.calls[0][1].ignored).toEqual(new Set(['swift-numerics']));
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(changed);
+    expect(fs.readFileSync(path.join(checkout, 'sbom.json'), 'utf8')).toContain('swift-numerics');
+    await post();
+    expect(fs.readdirSync(runner)).toEqual([]);
+});
+
+test.each(['version', 'revision', 'removal', 'addition', 'branch'])(
+    'blocks %s of an ignored transitive pin before publishing',
+    async (change) => {
+        const original = fs.readFileSync(lockfile, 'utf8');
+        const lock = JSON.parse(original);
+        const pin = lock.pins[1];
+        if (change === 'version') pin.state.version = '1.0.3';
+        if (change === 'revision') pin.state.revision = pin.state.revision.slice(0, 39) + 'f';
+        if (change === 'branch') pin.state.branch = 'main';
+        if (change === 'removal') lock.pins.pop();
+        if (change === 'addition') lock.pins.push({ ...pin, identity: 'other' });
+        inputs.set('ignored_packages', 'swift-numerics,other');
+        inputs.set('html_report_path', 'report.html');
+        propose(JSON.stringify(lock));
+        await expect(run()).rejects.toThrow('changed despite ignored_packages');
+        expect(exec).toHaveBeenCalledOnce();
+        expect(latest).not.toHaveBeenCalled();
+        expect(outputs.size).toBe(0);
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+        expect(fs.readdirSync(runner)).toEqual([]);
+    }
+);
+
+test('permits a source switch only without an update policy', () => {
+    const before = new Map([['lib', { url: 'https://example.test/lib', version: '1.0.0' }]]);
+    const after = new Map([['lib', { url: 'https://example.test/other/lib', version: '1.0.0' }]]);
+    const diff = comparePackages(before, after);
+    expect(() => assertUpdatePolicy(undefined, diff)).not.toThrow();
+    expect(() => assertUpdatePolicy({ ignored: new Set(['other']) }, diff)).toThrow('lib changed source');
+});
+
+test.each([
+    ['host', 'swift-numerics has a repository outside allowed_sources.'],
+    ['kind', 'swift-numerics has a repository outside allowed_sources.'],
+    ['substitution', 'swift-numerics changed source.'],
+    ['unchanged', 'swift-algorithms has a repository outside allowed_sources.'],
+    ['added', 'a package has a repository outside allowed_sources.']
+])('checks every resolved source, including %s at the same version', async (change, message) => {
+    const original = fs.readFileSync(lockfile, 'utf8');
+    const lock = JSON.parse(original);
+    const pin = lock.pins[1];
+    const other = 'https://github.com/other/swift-numerics';
+    inputs.set('allowed_sources', sources + '\n' + other);
+    if (change === 'host') pin.location = 'https://secret@github.com.evil/apple/swift-numerics';
+    if (change === 'kind') pin.kind = 'registry';
+    if (change === 'substitution') pin.location = other;
+    if (change === 'unchanged') inputs.set('allowed_sources', other);
+    if (change === 'added')
+        lock.pins.push({ ...pin, identity: 'secret@private', location: 'https://secret@other.test/lib' });
+    propose(JSON.stringify(lock));
+    await expect(run()).rejects.toEqual(new Error('Update blocked: ' + message));
+    expect(exec).toHaveBeenCalledOnce();
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+});
+
+test('checks the exact URL retained when Xcode drops the GitHub .git suffix', async () => {
+    const proposed = fs.readFileSync(lockfile, 'utf8');
+    const original = proposed.replace('apple/swift-numerics"', 'apple/swift-numerics.git"');
+    fs.writeFileSync(lockfile, original);
+    inputs.set('allowed_sources', sources);
+    propose(proposed);
+    await expect(run()).rejects.toThrow('swift-numerics has a repository outside allowed_sources');
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+});
+
+test('preserves the original lockfile bytes for equivalent pins', async () => {
+    const original = fs.readFileSync(lockfile, 'utf8');
+    inputs.set('allowed_sources', sources);
+    propose(original.replace('apple/swift-numerics"', 'apple/swift-numerics.git"'));
+    inputs.set('html_report_path', 'report.html');
+    latest.mockResolvedValue(new Map());
+    exec.mockImplementationOnce(async (_command, _args, { cwd }) => {
+        expect(fs.readFileSync(path.join(cwd!, projectLock), 'utf8')).toBe(original);
+        return 0;
+    });
+    await run();
+    expect(outputs.get('dependenciesChanged')).toBe('false');
+    expect(latest.mock.calls[0][0].get('swift-numerics').url).toBe('https://github.com/apple/swift-numerics');
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+});
+
+test.each(['checkout', 'metadata', 'copy', 'validation'])(
+    'preserves external edits and rolls back a failed policy update (%s)',
+    async (problem) => {
+        const original = fs.readFileSync(lockfile, 'utf8');
+        const source = path.join(project, 'project.pbxproj');
+        inputs.set('allowed_sources', sources);
+        propose(original.replace('"1.0.0"', '"1.0.1"'));
+        exec.mockImplementationOnce(async (_command, _args, { cwd }) => {
+            if (problem === 'checkout') fs.writeFileSync(lockfile, 'concurrent');
+            if (problem === 'metadata') fs.writeFileSync(path.join(checkout, source), 'concurrent');
+            if (problem === 'copy') fs.writeFileSync(path.join(cwd!, source), 'isolated');
+            if (problem === 'validation') fs.writeFileSync(path.join(cwd!, projectLock), 'invalid');
+            return 0;
+        });
+        await expect(run()).rejects.toThrow(/changed/);
+        await post();
+        await post();
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe(problem === 'checkout' ? 'concurrent' : original);
+        if (problem === 'metadata') expect(fs.readFileSync(path.join(checkout, source), 'utf8')).toBe('concurrent');
+        expect(fs.readdirSync(runner)).toEqual([]);
+    }
+);

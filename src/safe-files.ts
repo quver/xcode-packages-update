@@ -64,7 +64,7 @@ export function readRegularText(file: string, maxBytes: number, preserveBOM = fa
 }
 
 /** Replace an output with a new regular file, even if the previous output had hard links. */
-export function writeReport(root: string, file: string, content: string): void {
+export function replaceFile(root: string, file: string, content: string | Buffer): void {
     const target = safePath(root, file, 'file', true);
     const parent = path.dirname(target);
     fs.mkdirSync(parent, { recursive: true });

@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createOwnedDirectory, removeOwnedDirectory } from '../src/temp-dir.js';
-import { readRegularText, statIfPresent, writeReport } from '../src/safe-files.js';
+import { readRegularText, statIfPresent, replaceFile } from '../src/safe-files.js';
 
 let root: string;
 
@@ -57,7 +57,7 @@ test('atomically replaces a regular report without modifying other hard links', 
     const report = path.join(root, 'report');
     fs.writeFileSync(previous, 'previous');
     fs.linkSync(previous, report);
-    writeReport(root, report, 'generated');
+    replaceFile(root, report, 'generated');
     expect(fs.readFileSync(report, 'utf8')).toBe('generated');
     expect(fs.readFileSync(previous, 'utf8')).toBe('previous');
 });
@@ -91,7 +91,7 @@ test('keeps the previous report and removes staging when publishing fails', () =
         throw new Error('Unable to publish');
     });
 
-    expect(() => writeReport(root, report, 'generated')).toThrow('Unable to publish');
+    expect(() => replaceFile(root, report, 'generated')).toThrow('Unable to publish');
     expect(fs.readFileSync(report, 'utf8')).toBe('previous');
     expect(fs.readdirSync(root)).toEqual(['report']);
 });
