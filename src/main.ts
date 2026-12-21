@@ -13,7 +13,7 @@ import {
 } from './packages.js';
 import { selectXcodeContainer } from './project-paths.js';
 import { getLatestVersions } from './report-git.js';
-import { checkReleases, previewStrategy, type ReleaseReport } from './requirement-preview.js';
+import { checkReleases, previewStrategy, type ReleaseReport, type Strategy } from './requirement-preview.js';
 import { buildDependencyGraph, classifyHtmlPackages, scanSelectedProjects } from './report-graph.js';
 import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
@@ -103,7 +103,10 @@ function summaryVersion(pin: ComparedPin): string {
     return `${transition} (${fields.join(' and ')} changed)`;
 }
 
-function* changeLines(diff: CompareResult): Iterable<string> {
+function* changeLines(diff: CompareResult, requirements: [string, string, string][]): Iterable<string> {
+    for (const [identity, from, to] of requirements) {
+        yield `- requirement: ${markdownField(identity)}: ${markdownField(from)} → ${markdownField(to)}`;
+    }
     for (const status of ['removed', 'added', 'updated'] as const) {
         if (!diff.counts[status]) continue;
         const prefix = `- ${status}: ${status === 'added' ? '  ' : ''}`;
@@ -239,8 +242,8 @@ async function resolvePackages(
     }
 }
 
-async function prepareUpdate(root: string, selection: Selection, policy?: UpdatePolicy) {
-    if (policy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy);
+async function prepareUpdate(root: string, selection: Selection, policy?: UpdatePolicy, strategy?: Strategy) {
+    if (policy || strategy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy, strategy);
     const { lockfile, args } = selection;
     const update = prepareLockfile(
         root,
@@ -250,7 +253,7 @@ async function prepareUpdate(root: string, selection: Selection, policy?: Update
     );
     await resolvePackages(args, update.scratch.directory);
     const after = getPackagesWithInfo(safePath(root, lockfile, 'file'));
-    return { ...update, after, diff: comparePackages(update.before, after) };
+    return { ...update, after, diff: comparePackages(update.before, after), requirements: [] };
 }
 
 export async function run(): Promise<void> {
@@ -295,7 +298,7 @@ export async function run(): Promise<void> {
     if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
     const devPackages = packageIdentities(core.getInput('development_packages'));
     const policy = mode === 'update' || mode === 'check' ? readUpdatePolicy() : undefined;
-    const update = mode === 'update' ? await prepareUpdate(root, selection, policy) : undefined;
+    const update = mode === 'update' ? await prepareUpdate(root, selection, policy, strategy) : undefined;
     const after =
         update?.after ??
         (mode === 'validate'
@@ -303,7 +306,7 @@ export async function run(): Promise<void> {
             : getPackagesWithInfo(safePath(root, packageResolved, 'file')));
     const diff = update?.diff;
     const scan =
-        html || strategy
+        html || (mode === 'check' && strategy)
             ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages)
             : undefined;
     const check = mode === 'check' ? await checkReleases(after, strategy, scan?.requirements, policy) : undefined;
@@ -327,8 +330,14 @@ export async function run(): Promise<void> {
     if (check) {
         publishCheck(check, after);
     } else if (diff) {
-        core.info(diff.changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
-        publishSummary(boundedSummary(changeLines(diff), diff.changeCount, 'package changes'), diff.changeCount > 0);
+        const { requirements } = update;
+        const changeCount = diff.changeCount + requirements.length;
+        core.info(changeCount ? 'Dependencies changed:' : 'Dependencies up to date');
+        core.setOutput('requirementsChanged', String(requirements.length > 0));
+        publishSummary(
+            boundedSummary(changeLines(diff, requirements), changeCount, 'package changes'),
+            diff.changeCount > 0
+        );
     } else {
         const summary = `${readOnlyTitle} (${after.size} package${after.size === 1 ? '' : 's'}). Updates were not checked.`;
         publishSummary([summary], false);

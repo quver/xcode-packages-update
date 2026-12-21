@@ -8,9 +8,10 @@ import { comparePackages } from '../src/packages.js';
 import { assertUpdatePolicy } from '../src/update-policy.js';
 import { run as post } from '../src/post.js';
 
-const { exec, latest, info, inputs, outputs, state } = vi.hoisted(() => ({
+const { exec, latest, info, inputs, outputs, state, tags } = vi.hoisted(() => ({
     exec: vi.fn<(command: string, args: string[], options: ExecOptions) => Promise<number>>(),
     latest: vi.fn(),
+    tags: vi.fn(),
     info: vi.fn(),
     inputs: new Map<string, string>(),
     outputs: new Map<string, string>(),
@@ -24,7 +25,11 @@ vi.mock('@actions/core', () => ({
     info
 }));
 vi.mock('@actions/exec', () => ({ exec }));
-vi.mock('../src/report-git.js', () => ({ getLatestVersions: latest }));
+vi.mock('../src/report-git.js', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../src/report-git.js')>()),
+    getLatestVersions: latest,
+    checkPackageUpdates: tags
+}));
 
 const project = 'TestApp/TestApp.xcodeproj';
 const workspace = 'TestWorkspce/TestWorkspace.xcworkspace';
@@ -518,6 +523,230 @@ test.each(['checkout', 'metadata', 'copy', 'validation'])(
         await post();
         expect(fs.readFileSync(lockfile, 'utf8')).toBe(problem === 'checkout' ? 'concurrent' : original);
         if (problem === 'metadata') expect(fs.readFileSync(path.join(checkout, source), 'utf8')).toBe('concurrent');
+        expect(fs.readdirSync(runner)).toEqual([]);
+    }
+);
+
+test('raises only the minimum to the existing pin, retains the original lockfile bytes and repeats cleanly', async () => {
+    inputs.set('update_strategy', 'minimum');
+    const file = path.join(project, 'project.pbxproj');
+    const original = fs.readFileSync(path.join(checkout, file), 'utf8');
+    const bumped = original.replace('minimumVersion = 1.0.0;', 'minimumVersion = 1.2.1;');
+    const existing = fs.readFileSync(lockfile, 'utf8').replace('"1.0.0"', '"1.2.1"');
+    fs.writeFileSync(lockfile, existing);
+    for (const changed of [true, false]) {
+        propose(existing.replace('b4ebf534', 'abc00000'));
+        exec.mockImplementationOnce(async (_command, args, { cwd }) => {
+            expect(args).toContain('-disableAutomaticPackageResolution');
+            expect(fs.readFileSync(path.join(cwd!, file), 'utf8')).toBe(bumped);
+            expect(fs.readFileSync(path.join(cwd!, projectLock), 'utf8')).toBe(existing);
+            expect(fs.readFileSync(path.join(checkout, file), 'utf8')).toBe(changed ? original : bumped);
+            return 0;
+        });
+        await run();
+        expect(outputs.get('dependenciesChanged')).toBe('false');
+        expect(outputs.get('requirementsChanged')).toBe(String(changed));
+        expect(outputs.get('summary')).toBe(
+            changed ? '- requirement: ` swift-algorithms `: ` 1.0.0 ` → ` 1.2.1 `' : ''
+        );
+        expect(tags).not.toHaveBeenCalled();
+        await post();
+        await post();
+        expect(fs.readFileSync(path.join(checkout, file), 'utf8')).toBe(bumped);
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe(existing);
+        expect(fs.readdirSync(runner)).toEqual([]);
+    }
+});
+
+test.each([
+    ['patch', '1.0.1'],
+    ['minor', '1.3.0'],
+    ['major', '2.0.0']
+])('stages the %s candidate before resolution and verifies the result', async (strategy, candidate) => {
+    const source = path.join(project, 'project.pbxproj');
+    const original = fs.readFileSync(path.join(checkout, source), 'utf8');
+    const lock = fs.readFileSync(lockfile, 'utf8');
+    const next = lock.replace('"1.0.0"', JSON.stringify(candidate));
+    inputs.set('mode', 'update');
+    inputs.set('update_strategy', strategy);
+    tags.mockResolvedValue({ packages: new Map([['swift-algorithms', { status: 'newer', candidate }]]) });
+    exec.mockImplementation(async (_command, args, { cwd }) => {
+        expect(fs.readFileSync(path.join(cwd!, source), 'utf8')).toContain('minimumVersion = ' + candidate + ';');
+        expect(fs.readFileSync(path.join(checkout, source), 'utf8')).toBe(original);
+        if (!args.includes('-disableAutomaticPackageResolution')) fs.writeFileSync(path.join(cwd!, projectLock), next);
+        return 0;
+    });
+    await run();
+    expect([...tags.mock.calls[0][0].keys()]).toEqual(['swift-algorithms']);
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(outputs.get('requirementsChanged')).toBe('true');
+    expect(outputs.get('dependenciesChanged')).toBe('true');
+    await post();
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(next);
+    expect(fs.readFileSync(path.join(checkout, source), 'utf8')).toBe(
+        original.replace('minimumVersion = 1.0.0;', 'minimumVersion = ' + candidate + ';')
+    );
+});
+
+test('rejects a patch resolution outside the selected minor line, even with no eligible Git tag', async () => {
+    inputs.set('update_strategy', 'patch');
+    tags.mockResolvedValue({ packages: new Map([['swift-algorithms', { status: 'current' }]]) });
+    const original = fs.readFileSync(lockfile, 'utf8');
+    propose(original.replace('"1.0.0"', '"1.1.0"'));
+    await expect(run()).rejects.toThrow('outside update_strategy');
+    await post();
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(original);
+    expect(outputs.size).toBe(0);
+});
+
+test('fails closed on a missing stable tag lookup before running Xcode', async () => {
+    inputs.set('mode', 'update');
+    inputs.set('update_strategy', 'minor');
+    tags.mockResolvedValue({
+        packages: new Map([['swift-algorithms', { status: 'skipped', reason: 'Git lookup failed' }]])
+    });
+    await expect(run()).rejects.toThrow('Git lookup failed');
+    expect(exec).not.toHaveBeenCalled();
+    expect(fs.readdirSync(runner)).toEqual([]);
+});
+
+test('leaves both files intact after strict validation fails for a changed minimum', async () => {
+    inputs.set('update_strategy', 'minimum');
+    const source = path.join(checkout, project, 'project.pbxproj');
+    const original = fs.readFileSync(source, 'utf8');
+    const lock = fs.readFileSync(lockfile, 'utf8');
+    propose(lock.replace('"1.0.0"', '"1.2.1"'));
+    exec.mockRejectedValueOnce(new Error('strict check failed'));
+    await expect(run()).rejects.toThrow('strict check failed');
+    expect(fs.readFileSync(source, 'utf8')).toBe(original);
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(lock);
+    expect(fs.readdirSync(runner)).toEqual([]);
+});
+
+function prepareSharedUpdate() {
+    useWorkspace();
+    inputs.set('update_strategy', 'minimum');
+    const contents = path.join(checkout, workspace, 'contents.xcworkspacedata');
+    fs.writeFileSync(
+        contents,
+        fs
+            .readFileSync(contents, 'utf8')
+            .replace('</Workspace>', '<FileRef location="container:Other.xcodeproj"/></Workspace>')
+    );
+    const first = path.join(checkout, projectInWorkspace, 'project.pbxproj');
+    const second = path.join(checkout, 'TestWorkspce', 'Other.xcodeproj', 'project.xcproj');
+    fs.mkdirSync(path.dirname(second));
+    const json =
+        '{"packages":[{"kind":"remote","repository":"https://github.com/apple/swift-algorithms","version":{"version-range":"1.0.0..<1.3.0"}}]}';
+    fs.writeFileSync(second, json);
+    const original = fs.readFileSync(first, 'utf8');
+    const lock = fs.readFileSync(lockfile, 'utf8');
+    const next = lock.replace('"1.0.0"', '"1.2.1"');
+    propose(next);
+    return { first, second, original, json, lock, next };
+}
+
+test('updates PBX and JSON definitions sharing one workspace lockfile', async () => {
+    const { first, second, original, json, next } = prepareSharedUpdate();
+    const nested = path.join(checkout, projectInWorkspace, 'project.xcworkspace', pins);
+    const unrelated = fs.readFileSync(nested, 'utf8');
+    await run();
+    expect(fs.readFileSync(first, 'utf8')).toBe(original.replace('minimumVersion = 1.0.0;', 'minimumVersion = 1.2.1;'));
+    expect(fs.readFileSync(second, 'utf8')).toBe(json.replace('1.0.0', '1.2.1'));
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(next);
+    expect(fs.readFileSync(nested, 'utf8')).toBe(unrelated);
+    expect(fs.readdirSync(runner)).toEqual([]);
+});
+
+test.each(['second', 'interrupted', 'concurrent', 'missing', 'late'])(
+    'recovers multi-project writes safely (%s)',
+    async (problem) => {
+        const { first, second, original, json, lock } = prepareSharedUpdate();
+        const rename = fs.renameSync;
+        const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+            if (to === second) {
+                if (problem === 'concurrent') fs.writeFileSync(first, 'other edit');
+                if (problem === 'missing') fs.unlinkSync(first);
+                if (problem !== 'late') throw new Error('second project failed');
+            }
+            if (to === first && problem === 'interrupted' && fs.readFileSync(first, 'utf8') !== original)
+                throw new Error('busy');
+            rename(from, to);
+            if (to === lockfile && problem === 'late') fs.writeFileSync(first, 'other edit');
+        });
+        await expect(run()).rejects.toThrow(problem === 'second' ? 'second project failed' : 'Original files retained');
+        spy.mockRestore();
+        expect(outputs.size).toBe(0);
+        expect(fs.readFileSync(second, 'utf8')).toBe(json);
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe(lock);
+        if (problem === 'interrupted') expect(fs.readFileSync(first, 'utf8')).not.toBe(original);
+        if (['concurrent', 'missing', 'late'].includes(problem)) {
+            await expect(post()).rejects.toThrow('Original files retained');
+            const { directory } = JSON.parse(state.get('requirement_snapshot')!);
+            const files = JSON.parse(fs.readFileSync(path.join(directory, 'files.json'), 'utf8'));
+            expect(fs.readFileSync(path.join(directory, files.indexOf(first) + '.before'), 'utf8')).toBe(original);
+            if (problem === 'missing') expect(fs.existsSync(first)).toBe(false);
+            else expect(fs.readFileSync(first, 'utf8')).toBe('other edit');
+            fs.writeFileSync(first, original);
+        }
+        await post();
+        await post();
+        expect(fs.readFileSync(first, 'utf8')).toBe(original);
+        expect(fs.readdirSync(runner)).toEqual([]);
+    }
+);
+
+test('refuses to overwrite a concurrent checkout edit during resolution', async () => {
+    const { first, second, original, json, lock } = prepareSharedUpdate();
+    exec.mockImplementationOnce(async () => {
+        fs.writeFileSync(second, json.replace('1.0.0', '1.0.1'));
+        return 0;
+    });
+    await expect(run()).rejects.toThrow('Original files retained');
+    expect(fs.readFileSync(first, 'utf8')).toBe(original);
+    expect(fs.readFileSync(second, 'utf8')).toBe(json.replace('1.0.0', '1.0.1'));
+    expect(fs.readFileSync(lockfile, 'utf8')).toBe(lock);
+    expect(fs.readdirSync(runner)).toHaveLength(1);
+});
+
+test('cleans an incomplete snapshot without changing the checkout', async () => {
+    const { first, original } = prepareSharedUpdate();
+    const set = state.set.bind(state);
+    vi.spyOn(state, 'set').mockImplementation((key, value) => {
+        if (key === 'requirement_files') throw new Error('state unavailable');
+        return set(key, value);
+    });
+    await expect(run()).rejects.toThrow('state unavailable');
+    await post();
+    expect(fs.readdirSync(runner)).toEqual([]);
+    expect(fs.readFileSync(first, 'utf8')).toBe(original);
+});
+
+test('does not undo a concurrent replacement even if it matches the proposed bytes', async () => {
+    const { second, json } = prepareSharedUpdate();
+    const concurrent = json.replace('1.0.0', '1.2.1');
+    exec.mockImplementationOnce(async () => {
+        fs.writeFileSync(second, concurrent);
+        return 0;
+    });
+    await expect(run()).rejects.toThrow('Original files retained');
+    await expect(post()).rejects.toThrow('Original files retained');
+    expect(fs.readFileSync(second, 'utf8')).toBe(concurrent);
+});
+
+test.each(['checkout', 'copy'])(
+    'rejects a second project format appearing in the %s during validation',
+    async (location) => {
+        const { first, original, lock } = prepareSharedUpdate();
+        exec.mockImplementationOnce(async (_command, _args, { cwd }) => {
+            const directory = path.join(location === 'checkout' ? checkout : cwd!, projectInWorkspace);
+            fs.writeFileSync(path.join(directory, 'project.xcproj'), '{}');
+            return 0;
+        });
+        await expect(run()).rejects.toThrow('Expected exactly one');
+        await post();
+        expect(fs.readFileSync(first, 'utf8')).toBe(original);
+        expect(fs.readFileSync(lockfile, 'utf8')).toBe(lock);
         expect(fs.readdirSync(runner)).toEqual([]);
     }
 );

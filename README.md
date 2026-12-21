@@ -77,7 +77,28 @@ An explicit upper bound always applies. For `1.0.0..<1.3.0`, even `major` propos
 
 The action considers every declaration for a shared pin. It skips inconsistent pins, branches, revisions and prereleases. Incomplete project discovery or ambiguous pin matches disable proposals. Transitive versions stay under the resolver's control. Use Xcode to verify the final resolution before adopting a proposal.
 
-The latest tag, `updatesAvailable`, `checkComplete` and `check_result` continue to describe the full release check. Choosing a strategy affects only the preview and leaves Dependabot's own update policy in effect. Outside `check`, only `lockfile` is supported.
+The latest tag, `updatesAvailable`, `checkComplete` and `check_result` continue to describe the full release check. The strategy leaves Dependabot's own update policy in effect.
+
+#### Update requirements with Xcode
+
+On macOS, use `mode: update` with an explicit strategy to edit direct package requirements. The default `lockfile` strategy leaves project files alone. Raising a minimum can exclude older releases. Preview the same strategy with `mode: check` first.
+
+```yaml
+with:
+  mode: update
+  update_strategy: minimum
+  project_file: MyApp.xcodeproj
+```
+
+- `minimum` lets Xcode resolve the original constraints first. Each flexible minimum rises to the resolved version, even if the package was already pinned there. Exact versions stay fixed.
+- `patch`, `minor` and `major` select stable Git tags as in the preview. If an eligible repository cannot be checked, the update fails. Xcode must resolve the selected versions. For example, a `patch` request from `1.2.3` fails if Xcode selects `1.3.0`.
+- All projects sharing a direct package must agree on one version. The action changes only the relevant version values in `project.pbxproj` and `project.xcproj`. It keeps explicit upper bounds, branches, revisions and ignored requirements intact. Downgrading an existing stable pin, including a transitive pin, fails the update.
+
+The action requires a complete, unambiguous set of declarations, an existing lockfile and the same [project layout as validation](#validate-pinned-versions-with-xcode). It stages changes in `RUNNER_TEMP` and checks the resulting files with automatic resolution disabled. When pins stay equivalent, Xcode must validate the original lockfile byte for byte. Only then does the action apply the changes to the checkout.
+
+A failed write triggers rollback. The post step retries an interrupted recovery. Run the action in a dedicated checkout. If it detects conflicting edits, the action preserves the other writer's content and reports a recovery directory. Its `files.json` lists paths in order, starting at index zero. Compare each `N.before` backup with the working copy before recovering manually. Only files selected for replacement have an `N.after` copy.
+
+Use both `requirementsChanged` and `dependenciesChanged` to decide whether to commit changes. A higher minimum alone sets only `requirementsChanged` to `true`. The Markdown summary lists requirement and pin changes separately.
 
 ### Limit release checks and updates
 
@@ -344,7 +365,7 @@ Choose exactly one project or workspace for local modes and for dependency submi
 | `project_file`                | Local, unless `workspace_file` | —              | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                                                           |
 | `workspace_file`              | Local, unless `project_file`   | —              | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                                                           |
 | `scheme`                      | Local workspace only           | —              | Shared Xcode scheme. Required with `workspace_file` outside publish mode.                                                                                                          |
-| `update_strategy`             | No                             | `lockfile`     | In `check`, preview requirement changes with `minimum`, `patch`, `minor` or `major`.                                                                                               |
+| `update_strategy`             | No                             | `lockfile`     | Preview (`check`) or apply (`update`) requirement changes with `minimum`, `patch`, `minor` or `major`.                                                                             |
 | `ignored_packages`            | No                             | —              | Package identities to skip in Git lookups and keep unchanged in updates.                                                                                                           |
 | `allowed_sources`             | No                             | —              | Exact Git locations for tag lookups and resolved pins, one per line.                                                                                                               |
 | `temporary_packages_dir_path` | No                             | `.spm-tmp`     | Base path inside the checkout for cloned SwiftPM sources. Isolated updates use `RUNNER_TEMP`.                                                                                      |
@@ -365,6 +386,7 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 
 | Output                | Description                                                                                                |
 | --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `requirementsChanged` | In update mode, `'true'` if any project declaration changed, otherwise `'false'`.                          |
 | `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` outside update mode.          |
 | `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check and publish modes)                         |
 | `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check and publish modes) |

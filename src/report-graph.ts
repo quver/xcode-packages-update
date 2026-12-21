@@ -38,19 +38,41 @@ function readMetadata(
     }
 }
 
+function emptyScan(complete: boolean, declarationsComplete: boolean): ProjectScan {
+    return {
+        direct: new Set(),
+        declarations: [],
+        development: new Set(),
+        application: new Set(),
+        complete,
+        declarationsComplete
+    };
+}
+
+/** Parse the exact project snapshots used by an isolated update or a trusted publication. */
+export function scanProjectContents(projects: ReadonlyMap<string, string>): ProjectScan {
+    const scan = emptyScan(true, true);
+    let remaining = MAX_METADATA_BYTES;
+    if (!projects.size || projects.size > MAX_METADATA_FILES) throw new Error('Expected a bounded set of projects.');
+    for (const [file, text] of projects) {
+        const format = path.basename(file) === 'project.xcproj' ? 'xcproj' : 'pbxproj';
+        const bytes = Buffer.byteLength(text);
+        remaining -= bytes;
+        if (path.basename(file) !== 'project.' + format || bytes > MAX_PROJECT_BYTES || remaining < 0)
+            throw new Error('Invalid or oversized project snapshot.');
+        const parsed = parseProject(text, format);
+        if (!parsed || !collectProjectDeclarations(parsed, { file, project: path.dirname(file), format }, scan))
+            throw new Error('Incomplete or ambiguous project requirements.');
+    }
+    return scan;
+}
+
 /** Reads only the projects selected by Xcode or referenced by the selected workspace. */
 export function scanSelectedProjects(
     root: string,
     { projects, complete, unsupportedReferences }: ProjectSelection
 ): ProjectScan {
-    const scan: ProjectScan = {
-        direct: new Set(),
-        declarations: [],
-        declarationsComplete: !unsupportedReferences,
-        development: new Set(),
-        application: new Set(),
-        complete: complete && projects.length > 0
-    };
+    const scan = emptyScan(complete && projects.length > 0, !unsupportedReferences);
     const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
     let visited = 0;
     for (const project of new Set(projects)) {

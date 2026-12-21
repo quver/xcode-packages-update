@@ -19696,6 +19696,25 @@ function readRegularBytes(file, maxBytes) {
 function readRegularText(file, maxBytes, preserveBOM = false) {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(readRegularBytes(file, maxBytes));
 }
+function replaceFile(root, file, content, expected, record) {
+  const target = safePath(root, file, "file", !expected);
+  const parent = import_path.default.dirname(target);
+  import_fs2.default.mkdirSync(parent, { recursive: true });
+  safePath(root, file, "file", true);
+  const staging = import_fs2.default.mkdtempSync(import_path.default.join(parent, ".xcode-report-"));
+  const temporary = import_path.default.join(staging, "report");
+  try {
+    const mode = expected ? import_fs2.default.lstatSync(target).mode & 511 : 384;
+    import_fs2.default.writeFileSync(temporary, content, { mode, flag: "wx" });
+    record?.(temporary);
+    const destination = safePath(root, file, "file", !expected);
+    if (expected && !readRegularBytes(destination, expected.length).equals(expected))
+      throw new Error("A file changed before replacement.");
+    import_fs2.default.renameSync(temporary, destination);
+  } finally {
+    import_fs2.default.rmSync(staging, { recursive: true, force: true });
+  }
+}
 
 // src/repository-url.ts
 function parseRepositoryUrl(location) {
@@ -19803,6 +19822,8 @@ function removeOwnedDirectory(owned) {
 
 // src/lockfile-recovery.ts
 var SCRATCH = "scratch_directory";
+var CHANGES = "requirement_snapshot";
+var FILES = "requirement_files";
 var SNAPSHOT = "snapshot_directory";
 var WORKSPACE = "workspace_root";
 var LOCKFILE = "package_resolved_path";
@@ -19834,11 +19855,37 @@ function restoreSnapshot(snapshot) {
   if (statIfPresent(backup)) restoreLockfile(backup);
   removeOwnedDirectory(snapshot);
 }
+function fileIdentity(file) {
+  const { dev, ino } = import_fs4.default.lstatSync(file);
+  return dev + ":" + ino;
+}
+function restoreChanges(snapshot, root, files) {
+  const directory = existingOwnedDirectory(snapshot);
+  if (!directory) return;
+  let conflict = false;
+  for (const [index, file] of files.entries()) {
+    try {
+      const current = readRegularBytes(safePath(root, file, "file"), MAX_LOCKFILE_BYTES);
+      const original = readRegularBytes(import_path3.default.join(directory, index + ".before"), MAX_LOCKFILE_BYTES);
+      if (current.equals(original)) continue;
+      const proposed = readRegularBytes(import_path3.default.join(directory, index + ".after"), MAX_LOCKFILE_BYTES);
+      if (current.equals(proposed) && fileIdentity(file) === readRegularText(import_path3.default.join(directory, index + ".owner"), 64)) {
+        replaceFile(root, file, original, proposed);
+      } else conflict = true;
+    } catch {
+      conflict = true;
+    }
+  }
+  if (conflict) throw new Error(`Concurrent edits or recovery failure. Original files retained in ${directory}.`);
+  removeOwnedDirectory(snapshot);
+}
 function recoverLockfile() {
   try {
     const scratch = savedDirectory(SCRATCH);
     if (scratch) removeOwnedDirectory(scratch);
   } finally {
+    const changes = savedDirectory(CHANGES);
+    if (changes) restoreChanges(changes, getState(WORKSPACE), JSON.parse(getState(FILES) || "[]"));
     const snapshot = savedDirectory(SNAPSHOT);
     if (snapshot) restoreSnapshot(snapshot);
   }
