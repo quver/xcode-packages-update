@@ -20470,16 +20470,21 @@ function readRegularBytes(file, maxBytes) {
 function readRegularText(file, maxBytes, preserveBOM = false) {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(readRegularBytes(file, maxBytes));
 }
-function replaceFile(root, file, content) {
-  const target = safePath(root, file, "file", true);
+function replaceFile(root, file, content, expected, record) {
+  const target = safePath(root, file, "file", !expected);
   const parent = import_path.default.dirname(target);
   import_fs2.default.mkdirSync(parent, { recursive: true });
   safePath(root, file, "file", true);
   const staging = import_fs2.default.mkdtempSync(import_path.default.join(parent, ".xcode-report-"));
   const temporary = import_path.default.join(staging, "report");
   try {
-    import_fs2.default.writeFileSync(temporary, content, { encoding: "utf8", mode: 384, flag: "wx" });
-    import_fs2.default.renameSync(temporary, safePath(root, file, "file", true));
+    const mode = expected ? import_fs2.default.lstatSync(target).mode & 511 : 384;
+    import_fs2.default.writeFileSync(temporary, content, { mode, flag: "wx" });
+    record?.(temporary);
+    const destination = safePath(root, file, "file", !expected);
+    if (expected && !readRegularBytes(destination, expected.length).equals(expected))
+      throw new Error("A file changed before replacement.");
+    import_fs2.default.renameSync(temporary, destination);
   } finally {
     import_fs2.default.rmSync(staging, { recursive: true, force: true });
   }
@@ -20655,6 +20660,8 @@ function removeOwnedDirectory(owned) {
 
 // src/lockfile-recovery.ts
 var SCRATCH = "scratch_directory";
+var CHANGES = "requirement_snapshot";
+var FILES = "requirement_files";
 var SNAPSHOT = "snapshot_directory";
 var WORKSPACE = "workspace_root";
 var LOCKFILE = "package_resolved_path";
@@ -20689,6 +20696,68 @@ function prepareLockfile(root, lockfile, scratchBase, runnerTemp) {
     if (snapshot) removeOwnedDirectory(snapshot);
   }
   return { before, scratch, finishResolution };
+}
+function fileIdentity(file) {
+  const { dev, ino } = import_fs4.default.lstatSync(file);
+  return dev + ":" + ino;
+}
+function restoreChanges(snapshot, root, files) {
+  const directory = existingOwnedDirectory(snapshot);
+  if (!directory) return;
+  let conflict = false;
+  for (const [index, file] of files.entries()) {
+    try {
+      const current = readRegularBytes(safePath(root, file, "file"), MAX_LOCKFILE_BYTES);
+      const original = readRegularBytes(import_path4.default.join(directory, index + ".before"), MAX_LOCKFILE_BYTES);
+      if (current.equals(original)) continue;
+      const proposed = readRegularBytes(import_path4.default.join(directory, index + ".after"), MAX_LOCKFILE_BYTES);
+      if (current.equals(proposed) && fileIdentity(file) === readRegularText(import_path4.default.join(directory, index + ".owner"), 64)) {
+        replaceFile(root, file, original, proposed);
+      } else conflict = true;
+    } catch {
+      conflict = true;
+    }
+  }
+  if (conflict) throw new Error(`Concurrent edits or recovery failure. Original files retained in ${directory}.`);
+  removeOwnedDirectory(snapshot);
+}
+function applyRequirementChanges(root, temp, changes) {
+  const snapshot = createSavedDirectory(CHANGES, temp, "xcode-packages-changes");
+  const files = [...changes.keys()];
+  try {
+    for (const [index, file] of files.entries()) {
+      const { original, replacement } = changes.get(file);
+      import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, index + ".before"), original, { flag: "wx" });
+      if (!original.equals(replacement))
+        import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, index + ".after"), replacement, { flag: "wx" });
+    }
+    const manifest = JSON.stringify(files);
+    import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, "files.json"), manifest, { flag: "wx" });
+    saveState(WORKSPACE, root);
+    saveState(FILES, manifest);
+  } catch (error2) {
+    removeOwnedDirectory(snapshot);
+    throw error2;
+  }
+  try {
+    for (const [index, file] of files.entries()) {
+      const { original, replacement } = changes.get(file);
+      if (original.equals(replacement)) continue;
+      replaceFile(root, file, replacement, original, (temporary) => {
+        import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, index + ".owner"), fileIdentity(temporary), {
+          flag: "wx"
+        });
+      });
+    }
+    for (const [file, { replacement }] of changes) {
+      if (!readRegularBytes(safePath(root, file, "file"), MAX_LOCKFILE_BYTES).equals(replacement))
+        throw new Error("A file changed while applying the update.");
+    }
+  } catch (error2) {
+    restoreChanges(snapshot, root, files);
+    throw error2;
+  }
+  removeOwnedDirectory(snapshot);
 }
 
 // src/project-paths.ts
@@ -21041,14 +21110,15 @@ async function checkPackageUpdates(packages, filters, policy) {
 // src/requirement-preview.ts
 function previewStrategy(mode, value) {
   if (!value || value === "lockfile") return;
-  if (mode !== "check") throw new Error("Only mode check supports previewing update_strategy changes.");
+  if (mode !== "check" && mode !== "update")
+    throw new Error("Only check and update support update_strategy changes.");
   if (value === "minimum" || value === "patch" || value === "minor" || value === "major") return value;
   throw new Error("update_strategy must be lockfile, minimum, patch, minor or major.");
 }
 function declaredVersion(value) {
   return stableVersion(/^\d+\.\d+$/.test(value) ? value + ".0" : value);
 }
-function planVersion(pin, rules, strategy) {
+function planVersion(pin, rules, strategy, strict = false) {
   if (pin.kind && pin.kind !== "remoteSourceControl") return "Skipped: Unsupported source";
   const current = stableVersion(pin.state?.version ?? "");
   if (!current || pin.state?.branch) return "Skipped: No stable pinned version";
@@ -21072,14 +21142,19 @@ function planVersion(pin, rules, strategy) {
       if (!ceiling || isNewer(ceiling, maximum)) ceiling = maximum;
       suffix = "..<" + rule.maximum.value;
     }
-    if (outside) return "Skipped: Pin is outside the declared requirement";
+    if (outside) {
+      if (strict) throw new Error("Pin is outside the declared requirement.");
+      return "Skipped: Pin is outside the declared requirement";
+    }
     if (strategy === "minimum" && !isNewer(current, minimum)) continue;
     changes.push((version3) => `${rule.kind} ${from}${suffix} \u2192 ${version3}${suffix}`);
   }
   const describe = (version3) => [...new Set(changes.map((change) => change(version3)))].join(", ");
   if (strategy === "minimum") {
     const version3 = current.join(".");
-    return changes.length ? `Provisional minimum ${version3} (${describe(version3)})` : "Unchanged: Already pinned at the declared version";
+    return {
+      minimum: changes.length ? `Provisional minimum ${version3} (${describe(version3)})` : "Unchanged: Already pinned at the declared version"
+    };
   }
   return {
     accept: (tag) => isNewer(tag, current) && (strategy === "major" || tag[0] === current[0]) && (strategy !== "patch" || tag[1] === current[1]) && (!ceiling || isNewer(ceiling, tag)),
@@ -21101,6 +21176,7 @@ async function checkReleases(pins, strategy, requirements, policy) {
     const reason = policySkipReason(policy, identity, pin);
     const plan = reason ? "Skipped: " + reason : planVersion(pin, rules, strategy);
     if (typeof plan === "string") entries.set(identity, plan);
+    else if ("minimum" in plan) entries.set(identity, plan.minimum);
     else plans.set(identity, plan);
   }
   const check = await checkPackageUpdates(pins, plans, policy);
@@ -21411,15 +21487,34 @@ function readMetadata(root, file, limit, budget, preserveBOM = false) {
     return void 0;
   }
 }
-function scanSelectedProjects(root, { projects, complete, unsupportedReferences }) {
-  const scan = {
+function emptyScan(complete, declarationsComplete) {
+  return {
     direct: /* @__PURE__ */ new Set(),
     declarations: [],
-    declarationsComplete: !unsupportedReferences,
     development: /* @__PURE__ */ new Set(),
     application: /* @__PURE__ */ new Set(),
-    complete: complete && projects.length > 0
+    complete,
+    declarationsComplete
   };
+}
+function scanProjectContents(projects) {
+  const scan = emptyScan(true, true);
+  let remaining = MAX_METADATA_BYTES;
+  if (!projects.size || projects.size > MAX_METADATA_FILES) throw new Error("Expected a bounded set of projects.");
+  for (const [file, text2] of projects) {
+    const format = import_node_path2.default.basename(file) === "project.xcproj" ? "xcproj" : "pbxproj";
+    const bytes = Buffer.byteLength(text2);
+    remaining -= bytes;
+    if (import_node_path2.default.basename(file) !== "project." + format || bytes > MAX_PROJECT_BYTES || remaining < 0)
+      throw new Error("Invalid or oversized project snapshot.");
+    const parsed = parseProject(text2, format);
+    if (!parsed || !collectProjectDeclarations(parsed, { file, project: import_node_path2.default.dirname(file), format }, scan))
+      throw new Error("Incomplete or ambiguous project requirements.");
+  }
+  return scan;
+}
+function scanSelectedProjects(root, { projects, complete, unsupportedReferences }) {
+  const scan = emptyScan(complete && projects.length > 0, !unsupportedReferences);
   const budget = { bytes: MAX_METADATA_BYTES, files: MAX_METADATA_FILES };
   let visited = 0;
   for (const project of new Set(projects)) {
@@ -22152,6 +22247,97 @@ async function publish() {
 var import_fs5 = __toESM(require("fs"), 1);
 var import_os4 = __toESM(require("os"), 1);
 var import_path6 = __toESM(require("path"), 1);
+
+// src/requirement-update.ts
+function stablePin(pin) {
+  return stableVersion(pin.state?.version ?? "");
+}
+function assertNoDowngrade(before, after) {
+  for (const [identity, proposed] of after) {
+    const previous = before.get(identity);
+    if (!previous) continue;
+    const current = stablePin(previous);
+    const next = stablePin(proposed);
+    if (current && (!next || proposed.state?.branch || isNewer(current, next)))
+      throw new Error("A stable package would be downgraded or replaced by an unstable pin.");
+  }
+}
+function applyEdits(original, edits) {
+  let cursor = 0;
+  const pieces = [];
+  for (const { span, version: version3 } of edits.sort((a, b) => a.span.start - b.span.start)) {
+    pieces.push(original.slice(cursor, span.start), version3);
+    cursor = span.end;
+  }
+  return pieces.join("") + original.slice(cursor);
+}
+function requirementPlan(strategy, projects, before, ignored) {
+  const scan = scanProjectContents(projects);
+  const { requirements, sources } = classifyHtmlPackages(before, scan);
+  if (!requirements) throw new Error("Incomplete or ambiguous project requirements.");
+  const eligible = /* @__PURE__ */ new Map();
+  const filters = /* @__PURE__ */ new Map();
+  for (const [identity, rules] of requirements) {
+    if (ignored?.has(identity)) continue;
+    const pin = before.get(identity);
+    const plan = planVersion(pin, rules, strategy, true);
+    if (typeof plan === "string") continue;
+    eligible.set(identity, pin);
+    if ("accept" in plan) filters.set(identity, plan);
+  }
+  function edits(after, describe) {
+    assertNoDowngrade(before, after);
+    const resolved = classifyHtmlPackages(after, scan);
+    for (const source of scan.direct) {
+      if (resolved.sources.get(source) !== sources.get(source))
+        throw new Error("A direct dependency is missing, ambiguous or changed identity.");
+    }
+    const targets = /* @__PURE__ */ new Map();
+    for (const [identity, pin] of eligible) {
+      const next = after.get(identity);
+      if (next.kind !== pin.kind) throw new Error("A direct dependency changed source kind.");
+      const candidate = stablePin(next);
+      const filter = filters.get(identity);
+      if (filter) {
+        if (!isNewer(candidate, stablePin(pin))) continue;
+        if (!filter.accept(candidate))
+          throw new Error("Xcode resolved a version outside update_strategy or the explicit range.");
+      } else {
+        planVersion(next, requirements.get(identity), strategy, true);
+      }
+      targets.set(identity, candidate);
+    }
+    const changes = /* @__PURE__ */ new Map();
+    for (const { file, source, requirement: requirement2 } of scan.declarations) {
+      const identity = sources.get(source);
+      const target = targets.get(identity);
+      const rule = requirement2;
+      if (!target || "value" in rule) continue;
+      const span = rule.kind === "exactVersion" ? rule.version : rule.minimum;
+      if (!isNewer(target, declaredVersion(span.value))) continue;
+      const replacements = changes.get(file) ?? [];
+      const version3 = target.join(".");
+      replacements.push({ span, version: version3 });
+      describe?.(identity, span.value, version3);
+      changes.set(file, replacements);
+    }
+    return new Map([...changes].map(([file, changes2]) => [file, applyEdits(projects.get(file), changes2)]));
+  }
+  async function propose(policy) {
+    const { packages } = await checkPackageUpdates(eligible, filters, policy);
+    const proposed = new Map(before);
+    for (const [identity, result] of packages) {
+      if (result.status === "skipped")
+        throw new Error("Cannot select a stable requirement update: " + result.reason);
+      const version3 = result.candidate;
+      if (version3) proposed.set(identity, { ...before.get(identity), version: version3, state: { version: version3 } });
+    }
+    return edits(proposed);
+  }
+  return { edits, propose };
+}
+
+// src/validate.ts
 var MAX_METADATA_BYTES2 = 16 * 1024 * 1024;
 var UNSUPPORTED_PROJECT_REFERENCE = /XCLocalSwiftPackageReference|baseConfigurationReference|wrapper\.pb-project|\.xcconfig\b|"kind"\s*:\s*"local"|file:\/\//i;
 function rejectGitPath(root, file) {
@@ -22277,17 +22463,38 @@ async function validateLockfile(root, selection, resolve2) {
     }
   }
 }
-async function prepareIsolatedUpdate(root, selection, resolve2, policy) {
+function stageProjects(stage, projects) {
+  for (const [file, text2] of projects) {
+    replaceFile(stage.scratch.directory, stage.destination(file), text2, Buffer.from(stage.projects.get(file)));
+  }
+}
+async function prepareIsolatedUpdate(root, selection, resolve2, policy, strategy) {
   const stage = isolateSelection(root, selection);
   const { scratch, copy, args, before, original, lockfile, metadata } = stage;
   try {
     let finishResolution2 = function() {
       removeOwnedDirectory(scratch);
-      assertUnchanged(root, metadata);
-      assertOriginal(root, selection.lockfile, original);
-      if (diff.changeCount) replaceFile(root, selection.lockfile, lock);
+      for (const file of stage.projects.keys()) projectFormat(import_path6.default.dirname(safePath(root, file, "file")));
+      if (projects.size) {
+        const changes = /* @__PURE__ */ new Map();
+        for (const [file, text2] of metadata) {
+          const bytes = Buffer.from(text2);
+          changes.set(file, {
+            original: bytes,
+            replacement: projects.has(file) ? Buffer.from(projects.get(file)) : bytes
+          });
+        }
+        changes.set(selection.lockfile, { original, replacement: lock });
+        applyRequirementChanges(root, scratch.root, changes);
+      } else {
+        assertUnchanged(root, metadata);
+        assertOriginal(root, selection.lockfile, original);
+        if (diff.changeCount) replaceFile(root, selection.lockfile, lock, original);
+      }
     };
     var finishResolution = finishResolution2;
+    const plan = strategy && requirementPlan(strategy, stage.projects, before, policy?.ignored);
+    if (plan && strategy !== "minimum") stageProjects(stage, await plan.propose(policy));
     import_fs5.default.unlinkSync(lockfile);
     await resolve2(args, scratch.directory, copy, false);
     const proposed = readLockfile(scratch.directory, lockfile);
@@ -22300,9 +22507,19 @@ async function prepareIsolatedUpdate(root, selection, resolve2, policy) {
       replaceFile(scratch.directory, lockfile, original);
     }
     assertUpdatePolicy(policy, diff);
+    const requirements = [];
+    const projects = plan?.edits(after, (...change) => requirements.push(change)) ?? /* @__PURE__ */ new Map();
+    if (strategy === "minimum") stageProjects(stage, projects);
     await validateResolution(stage, resolve2, lock);
-    assertUnchanged(scratch.directory, metadata, stage.destination);
-    return { before, after, diff, scratch, metadata, original, lock, finishResolution: finishResolution2 };
+    for (const file of stage.projects.keys()) {
+      projectFormat(import_path6.default.dirname(safePath(scratch.directory, stage.destination(file), "file")));
+    }
+    assertUnchanged(
+      scratch.directory,
+      projects.size ? new Map([...metadata, ...projects]) : metadata,
+      stage.destination
+    );
+    return { before, after, diff, scratch, metadata, original, lock, projects, requirements, finishResolution: finishResolution2 };
   } catch (error2) {
     removeOwnedDirectory(scratch);
     throw error2;
@@ -22376,7 +22593,10 @@ function summaryVersion(pin) {
   const fields = pin.reasons.map((field) => field === "kind" ? "source kind" : field);
   return `${transition} (${fields.join(" and ")} changed)`;
 }
-function* changeLines(diff) {
+function* changeLines(diff, requirements) {
+  for (const [identity, from, to] of requirements) {
+    yield `- requirement: ${markdownField(identity)}: ${markdownField(from)} \u2192 ${markdownField(to)}`;
+  }
   for (const status of ["removed", "added", "updated"]) {
     if (!diff.counts[status]) continue;
     const prefix = `- ${status}: ${status === "added" ? "  " : ""}`;
@@ -22494,8 +22714,8 @@ async function resolvePackages(args, scratchDirectory, validationRoot, strict = 
     stderr.finish();
   }
 }
-async function prepareUpdate(root, selection, policy) {
-  if (policy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy);
+async function prepareUpdate(root, selection, policy, strategy) {
+  if (policy || strategy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy, strategy);
   const { lockfile, args } = selection;
   const update = prepareLockfile(
     root,
@@ -22505,7 +22725,7 @@ async function prepareUpdate(root, selection, policy) {
   );
   await resolvePackages(args, update.scratch.directory);
   const after = getPackagesWithInfo(safePath(root, lockfile, "file"));
-  return { ...update, after, diff: comparePackages(update.before, after) };
+  return { ...update, after, diff: comparePackages(update.before, after), requirements: [] };
 }
 async function run() {
   const mode = getInput("mode") || "update";
@@ -22541,10 +22761,10 @@ async function run() {
   if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
   const devPackages = packageIdentities(getInput("development_packages"));
   const policy = mode === "update" || mode === "check" ? readUpdatePolicy() : void 0;
-  const update = mode === "update" ? await prepareUpdate(root, selection, policy) : void 0;
+  const update = mode === "update" ? await prepareUpdate(root, selection, policy, strategy) : void 0;
   const after = update?.after ?? (mode === "validate" ? await validateLockfile(root, selection, resolvePackages) : getPackagesWithInfo(safePath(root, packageResolved, "file")));
   const diff = update?.diff;
-  const scan = html || strategy ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages) : void 0;
+  const scan = html || mode === "check" && strategy ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages) : void 0;
   const check = mode === "check" ? await checkReleases(after, strategy, scan?.requirements, policy) : void 0;
   const readOnlyTitle = mode === "validate" ? "Xcode validated Package.resolved" : "Offline report from Package.resolved";
   if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
@@ -22563,8 +22783,14 @@ async function run() {
   if (check) {
     publishCheck(check, after);
   } else if (diff) {
-    info(diff.changeCount ? "Dependencies changed:" : "Dependencies up to date");
-    publishSummary2(boundedSummary(changeLines(diff), diff.changeCount, "package changes"), diff.changeCount > 0);
+    const { requirements } = update;
+    const changeCount = diff.changeCount + requirements.length;
+    info(changeCount ? "Dependencies changed:" : "Dependencies up to date");
+    setOutput("requirementsChanged", String(requirements.length > 0));
+    publishSummary2(
+      boundedSummary(changeLines(diff, requirements), changeCount, "package changes"),
+      diff.changeCount > 0
+    );
   } else {
     const summary2 = `${readOnlyTitle} (${after.size} package${after.size === 1 ? "" : "s"}). Updates were not checked.`;
     publishSummary2([summary2], false);

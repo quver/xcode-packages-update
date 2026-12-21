@@ -10,11 +10,12 @@ import {
     type PackageCheck
 } from './report-git.js';
 
-type Strategy = 'minimum' | 'patch' | 'minor' | 'major';
+export type Strategy = 'minimum' | 'patch' | 'minor' | 'major';
 
 export function previewStrategy(mode: string, value: string): Strategy | undefined {
     if (!value || value === 'lockfile') return;
-    if (mode !== 'check') throw new Error('Only mode check supports previewing update_strategy changes.');
+    if (mode !== 'check' && mode !== 'update')
+        throw new Error('Only check and update support update_strategy changes.');
     if (value === 'minimum' || value === 'patch' || value === 'minor' || value === 'major') return value;
     throw new Error('update_strategy must be lockfile, minimum, patch, minor or major.');
 }
@@ -28,11 +29,16 @@ interface VersionPlan extends TagFilter {
 }
 
 // Project files may omit the patch component. Keep the original spelling in the preview.
-function declaredVersion(value: string) {
+export function declaredVersion(value: string) {
     return stableVersion(/^\d+\.\d+$/.test(value) ? value + '.0' : value);
 }
 
-function planVersion(pin: PackageInfo, rules: readonly PackageRequirement[], strategy: Strategy): VersionPlan | string {
+export function planVersion(
+    pin: PackageInfo,
+    rules: readonly PackageRequirement[],
+    strategy: Strategy,
+    strict = false
+): VersionPlan | { minimum: string } | string {
     if (pin.kind && pin.kind !== 'remoteSourceControl') return 'Skipped: Unsupported source';
     const current = stableVersion(pin.state?.version ?? '');
     if (!current || pin.state?.branch) return 'Skipped: No stable pinned version';
@@ -58,7 +64,10 @@ function planVersion(pin: PackageInfo, rules: readonly PackageRequirement[], str
             if (!ceiling || isNewer(ceiling, maximum)) ceiling = maximum;
             suffix = '..<' + rule.maximum.value;
         }
-        if (outside) return 'Skipped: Pin is outside the declared requirement';
+        if (outside) {
+            if (strict) throw new Error('Pin is outside the declared requirement.');
+            return 'Skipped: Pin is outside the declared requirement';
+        }
         if (strategy === 'minimum' && !isNewer(current, minimum)) continue;
         changes.push((version) => `${rule.kind} ${from}${suffix} → ${version}${suffix}`);
     }
@@ -66,9 +75,11 @@ function planVersion(pin: PackageInfo, rules: readonly PackageRequirement[], str
     const describe = (version: string) => [...new Set(changes.map((change) => change(version)))].join(', ');
     if (strategy === 'minimum') {
         const version = current.join('.');
-        return changes.length
-            ? `Provisional minimum ${version} (${describe(version)})`
-            : 'Unchanged: Already pinned at the declared version';
+        return {
+            minimum: changes.length
+                ? `Provisional minimum ${version} (${describe(version)})`
+                : 'Unchanged: Already pinned at the declared version'
+        };
     }
 
     return {
@@ -103,6 +114,7 @@ export async function checkReleases(
         const reason = policySkipReason(policy, identity, pin);
         const plan = reason ? 'Skipped: ' + reason : planVersion(pin, rules, strategy);
         if (typeof plan === 'string') entries.set(identity, plan);
+        else if ('minimum' in plan) entries.set(identity, plan.minimum);
         else plans.set(identity, plan);
     }
 

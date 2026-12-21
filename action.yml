@@ -38,7 +38,7 @@ inputs:
     description: Xcode scheme to use. Required when workspace_file is provided outside publish mode. Must be a shared scheme. Ignored when using project_file.
     required: false
   update_strategy:
-    description: Use lockfile to leave declarations unchanged. In check mode, use minimum, patch, minor or major to preview requirement changes without writing files.
+    description: Use lockfile to leave declarations unchanged. Use minimum, patch, minor or major to preview requirements in check mode or apply them with Xcode in update mode.
     required: false
     default: lockfile
   ignored_packages:
@@ -90,6 +90,8 @@ outputs:
     description: JSON array of pull request numbers reported by the job.
   dependabot_errors:
     description: JSON array of sanitized Dependabot error codes.
+  requirementsChanged:
+    description: 'In update mode, true if a direct package requirement changed in a project file.'
   dependenciesChanged:
     description: 'true if a package was added, removed or changed version, branch, revision, repository or source kind. Always false outside update mode.'
   updatesAvailable:

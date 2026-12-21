@@ -727,7 +727,7 @@ describe('report publication', () => {
 
         test.each([
             ['check', 'invalid'],
-            ['update', 'patch'],
+            ['update', 'invalid'],
             ['validate', 'major'],
             ['report', 'minimum'],
             ['publish', 'minor']

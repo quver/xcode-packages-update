@@ -64,16 +64,27 @@ export function readRegularText(file: string, maxBytes: number, preserveBOM = fa
 }
 
 /** Replace an output with a new regular file, even if the previous output had hard links. */
-export function replaceFile(root: string, file: string, content: string | Buffer): void {
-    const target = safePath(root, file, 'file', true);
+export function replaceFile(
+    root: string,
+    file: string,
+    content: string | Buffer,
+    expected?: Buffer,
+    record?: (temporary: string) => void
+): void {
+    const target = safePath(root, file, 'file', !expected);
     const parent = path.dirname(target);
     fs.mkdirSync(parent, { recursive: true });
     safePath(root, file, 'file', true);
     const staging = fs.mkdtempSync(path.join(parent, '.xcode-report-'));
     const temporary = path.join(staging, 'report');
     try {
-        fs.writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-        fs.renameSync(temporary, safePath(root, file, 'file', true));
+        const mode = expected ? fs.lstatSync(target).mode & 0o777 : 0o600;
+        fs.writeFileSync(temporary, content, { mode, flag: 'wx' });
+        record?.(temporary);
+        const destination = safePath(root, file, 'file', !expected);
+        if (expected && !readRegularBytes(destination, expected.length).equals(expected))
+            throw new Error('A file changed before replacement.');
+        fs.renameSync(temporary, destination);
     } finally {
         fs.rmSync(staging, { recursive: true, force: true });
     }

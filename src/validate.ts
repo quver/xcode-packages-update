@@ -1,11 +1,13 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { createScratchDirectory } from './lockfile-recovery.js';
+import { applyRequirementChanges, createScratchDirectory, type FileChange } from './lockfile-recovery.js';
 import { comparePackages, MAX_LOCKFILE_BYTES, parsePackages } from './packages.js';
 import { decodeLocation, projectFormat, type selectXcodeContainer, xcodeArguments } from './project-paths.js';
 import { isInside, readRegularBytes, readRegularText, replaceFile, safePath, statIfPresent } from './safe-files.js';
 import { removeOwnedDirectory } from './temp-dir.js';
+import { requirementPlan } from './requirement-update.js';
+import type { Strategy } from './requirement-preview.js';
 import { assertUpdatePolicy, type UpdatePolicy } from './update-policy.js';
 
 export type Selection = ReturnType<typeof selectXcodeContainer>;
@@ -165,15 +167,26 @@ export async function validateLockfile(root: string, selection: Selection, resol
     }
 }
 
+function stageProjects(stage: IsolatedSelection, projects: ReadonlyMap<string, string>): void {
+    for (const [file, text] of projects) {
+        replaceFile(stage.scratch.directory, stage.destination(file), text, Buffer.from(stage.projects.get(file)!));
+    }
+}
+
 export async function prepareIsolatedUpdate(
     root: string,
     selection: Selection,
     resolve: Resolve,
-    policy?: UpdatePolicy
+    policy?: UpdatePolicy,
+    strategy?: Strategy
 ) {
     const stage = isolateSelection(root, selection);
     const { scratch, copy, args, before, original, lockfile, metadata } = stage;
     try {
+        const plan = strategy && requirementPlan(strategy, stage.projects, before, policy?.ignored);
+        // Patch, minor and major may need to cross an exact version or a flexible release line.
+        if (plan && strategy !== 'minimum') stageProjects(stage, await plan.propose(policy));
+
         // Resolve from scratch without moving the real lockfile. Only an accepted result can leave the copy.
         fs.unlinkSync(lockfile);
         await resolve(args, scratch.directory, copy, false);
@@ -188,15 +201,41 @@ export async function prepareIsolatedUpdate(
             replaceFile(scratch.directory, lockfile, original);
         }
         assertUpdatePolicy(policy, diff);
+        const requirements: [string, string, string][] = [];
+        const projects = plan?.edits(after, (...change) => requirements.push(change)) ?? new Map<string, string>();
+        if (strategy === 'minimum') stageProjects(stage, projects);
+
         await validateResolution(stage, resolve, lock);
-        assertUnchanged(scratch.directory, metadata, stage.destination);
+        // A second definition appearing during resolution makes the project ambiguous.
+        for (const file of stage.projects.keys()) {
+            projectFormat(path.dirname(safePath(scratch.directory, stage.destination(file), 'file')));
+        }
+        assertUnchanged(
+            scratch.directory,
+            projects.size ? new Map([...metadata, ...projects]) : metadata,
+            stage.destination
+        );
         function finishResolution(): void {
             removeOwnedDirectory(scratch);
-            assertUnchanged(root, metadata);
-            assertOriginal(root, selection.lockfile, original);
-            if (diff.changeCount) replaceFile(root, selection.lockfile, lock);
+            for (const file of stage.projects.keys()) projectFormat(path.dirname(safePath(root, file, 'file')));
+            if (projects.size) {
+                const changes = new Map<string, FileChange>();
+                for (const [file, text] of metadata) {
+                    const bytes = Buffer.from(text);
+                    changes.set(file, {
+                        original: bytes,
+                        replacement: projects.has(file) ? Buffer.from(projects.get(file)!) : bytes
+                    });
+                }
+                changes.set(selection.lockfile, { original, replacement: lock });
+                applyRequirementChanges(root, scratch.root, changes);
+            } else {
+                assertUnchanged(root, metadata);
+                assertOriginal(root, selection.lockfile, original);
+                if (diff.changeCount) replaceFile(root, selection.lockfile, lock, original);
+            }
         }
-        return { before, after, diff, scratch, metadata, original, lock, finishResolution };
+        return { before, after, diff, scratch, metadata, original, lock, projects, requirements, finishResolution };
     } catch (error) {
         removeOwnedDirectory(scratch);
         throw error;
