@@ -3,7 +3,7 @@ description: Manage Swift packages with Xcode, check Git tags, report offline or
 
 inputs:
   mode:
-    description: Use update or validate with Xcode, check for new Git tags, report offline or publish to submit dependencies or request a Dependabot update or native pull request.
+    description: Update and validate require macOS with Xcode. Use check, report or publish on Ubuntu or macOS.
     required: false
     default: update
   update_provider:

@@ -216,11 +216,15 @@ test('post retries cleanup if the main step cannot remove its temporary director
     expect(fs.readdirSync(runner)).toEqual([]);
 });
 
-test('rejects Linux before creating a temporary copy', async () => {
+test.each(['', 'update', 'validate'])('rejects %s on Linux before touching the checkout', async (mode) => {
+    inputs.set('mode', mode);
     vi.mocked(os.platform).mockReturnValue('linux');
-    await expect(run()).rejects.toThrow('requires macOS and Xcode');
+    const original = fs.readFileSync(lockfile);
+    await expect(run()).rejects.toThrow(`mode ${mode || 'update'} requires macOS and Xcode.`);
     expect(exec).not.toHaveBeenCalled();
     expect(state.size).toBe(0);
+    expect(fs.readFileSync(lockfile)).toEqual(original);
+    expect(fs.readdirSync(runner)).toEqual([]);
 });
 
 test('rejects a runner temporary path inside the checkout, including through an alias', async () => {

@@ -1,6 +1,7 @@
 import * as core from '@actions/core';
 import * as exec from '@actions/exec';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { StringDecoder } from 'string_decoder';
 import { prepareLockfile } from './lockfile-recovery.js';
@@ -288,6 +289,11 @@ export async function run(): Promise<void> {
     }
     if (!['update', 'report', 'check', 'validate'].includes(mode))
         throw new Error('mode must be update, report, check, validate or publish.');
+
+    // Fail before preparing the checkout or moving its existing lockfile.
+    if ((mode === 'update' || mode === 'validate') && os.platform() !== 'darwin') {
+        throw new Error(`mode ${mode} requires macOS and Xcode.`);
+    }
 
     const projectInput = core.getInput('project_file');
     const workspaceInput = core.getInput('workspace_file');

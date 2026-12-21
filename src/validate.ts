@@ -95,7 +95,6 @@ function parseLockfile(content: Buffer) {
 }
 
 export function isolateSelection(root: string, selection: Selection) {
-    if (os.platform() !== 'darwin') throw new Error('Isolated resolution requires macOS and Xcode.');
     const extension = selection.scheme === undefined ? '.xcodeproj' : '.xcworkspace';
     if (path.extname(selection.container) !== extension)
         throw new Error(`Validation requires a ${extension} directory.`);

@@ -20403,6 +20403,7 @@ function saveState(name, value) {
 
 // src/main.ts
 var import_fs6 = __toESM(require("fs"), 1);
+var import_os5 = __toESM(require("os"), 1);
 var import_path7 = __toESM(require("path"), 1);
 var import_string_decoder = require("string_decoder");
 
@@ -22792,7 +22793,6 @@ function parseLockfile(content) {
   return parsePackages(new TextDecoder("utf-8", { fatal: true }).decode(content));
 }
 function isolateSelection(root, selection2) {
-  if (import_os4.default.platform() !== "darwin") throw new Error("Isolated resolution requires macOS and Xcode.");
   const extension = selection2.scheme === void 0 ? ".xcodeproj" : ".xcworkspace";
   if (import_path6.default.extname(selection2.container) !== extension)
     throw new Error(`Validation requires a ${extension} directory.`);
@@ -23133,6 +23133,9 @@ async function run() {
   }
   if (!["update", "report", "check", "validate"].includes(mode))
     throw new Error("mode must be update, report, check, validate or publish.");
+  if ((mode === "update" || mode === "validate") && import_os5.default.platform() !== "darwin") {
+    throw new Error(`mode ${mode} requires macOS and Xcode.`);
+  }
   const projectInput = getInput("project_file");
   const workspaceInput = getInput("workspace_file");
   const scheme = getInput("scheme");
