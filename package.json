@@ -1,6 +1,6 @@
 {
   "name": "xcode-packages-update",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "description": "Resolves Xcode SPM dependencies and reports what changed",
   "type": "module",
   "engines": {
