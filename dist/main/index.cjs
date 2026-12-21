@@ -21849,7 +21849,7 @@ function escapeHtml(str) {
 var import_crypto = require("crypto");
 
 // package.json
-var version2 = "5.0.0";
+var version2 = "6.0.0";
 
 // src/swift-purl.ts
 function encodePurlPart(part) {
