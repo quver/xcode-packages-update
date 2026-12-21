@@ -575,6 +575,84 @@ describe('report publication', () => {
             expect(sbom).not.toContain('1.2.4');
         });
 
+        test.each(['minimum', 'patch'])(
+            'skips ignored and unlisted pins before %s proposals or Git queries',
+            async (strategy) => {
+                declare({ 'up-to-next-major-version': '1.0.0' });
+                const lock = JSON.parse(resolved('1.2.3'));
+                lock.pins.push({ identity: 'helper', location: testLocation, state: { version: '1.0.0' } });
+                write(lockfile, JSON.stringify(lock));
+                inputs.set('update_strategy', strategy);
+                inputs.set('ignored_packages', 'unused, EXAMPLE\nother');
+                inputs.set('allowed_sources', appLocation);
+                inputs.set('html_report_path', 'report.html');
+                inputs.set('sbom_path', 'report.json');
+                await run();
+                expect(mockGit).not.toHaveBeenCalled();
+                expect(outputs.get('updatesAvailable')).toBe('unknown');
+                expect(outputs.get('checkComplete')).toBe('false');
+                expect(outputs.get('summary')).toContain('Skipped: Ignored by ignored_packages');
+                expect(outputs.get('summary')).toContain('Repository outside allowed_sources');
+                const html = fs.readFileSync(path.join(checkout, 'report.html'), 'utf8');
+                expect(packageRow(html, 'example')).toContain('Skipped: Ignored by ignored_packages');
+                expect(html).not.toMatch(/Provisional minimum|Proposed /);
+                expect(JSON.parse(fs.readFileSync(path.join(checkout, 'report.json'), 'utf8')).components).toHaveLength(
+                    2
+                );
+            }
+        );
+
+        test('matches only complete Git locations including scheme, port, path and suffix', async () => {
+            inputs.set(
+                'allowed_sources',
+                appLocation + '\n\n git@github.com:org/pkg.git\r\nssh://git@git.test:2222/owner/lib'
+            );
+            const lock = JSON.parse(resolved('1.2.3'));
+            for (const location of [
+                'http://example.test/owner/example.git',
+                'https://example.test.evil/owner/example.git',
+                'https://example.test:9443/owner/example.git',
+                'https://example.test/other/example.git',
+                'https://example.test/owner/example',
+                'https://example.test/owner/../owner/example.git',
+                'https://user:secret@example.test/owner/example.git',
+                'https://example.test/owner/example.git?token=secret',
+                'ssh://git@git.test:22/owner/lib',
+                'git@github.com:org/pkg.git',
+                'ssh://git@git.test:2222/owner/lib'
+            ]) {
+                lock.pins.push({ identity: 'extra-' + lock.pins.length, location, state: { version: '1.0.0' } });
+            }
+            write(lockfile, JSON.stringify(lock));
+            returnTags('1.3.0');
+            returnTags('1.0.0');
+            returnTags('1.0.0');
+            await run();
+            expect(mockGit.mock.calls.map(([, args]) => args.at(-1))).toEqual([
+                appLocation,
+                'git@github.com:org/pkg.git',
+                'ssh://git@git.test:2222/owner/lib'
+            ]);
+            expect(outputs.get('updatesAvailable')).toBe('true');
+            expect(outputs.get('checkComplete')).toBe('false');
+            expect(outputs.get('summary')).toContain('Skipped: 9.');
+            expect(outputs.get('summary')).not.toContain('secret');
+        });
+
+        test.each([
+            'file:///something',
+            'https://example.test/',
+            'ssh://git.test',
+            'https://secret@example.test/lib',
+            'ssh://user:secret@example.test/lib',
+            appLocation + '?secret',
+            appLocation + ',' + testLocation
+        ])('rejects invalid allowed_sources entries before any requests (%s)', async (location) => {
+            inputs.set('allowed_sources', appLocation + '\n' + location);
+            await expect(run()).rejects.toThrow(/^allowed_sources [^:]+\.$/);
+            expect(mockGit).not.toHaveBeenCalled();
+        });
+
         test('intersects explicit range ceilings across PBX and JSON workspace projects', async () => {
             const workspace = path.join(checkout, 'App.xcworkspace');
             const second = path.join(checkout, 'Two.xcodeproj');

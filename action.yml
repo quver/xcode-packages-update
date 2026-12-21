@@ -41,8 +41,14 @@ inputs:
     description: Use lockfile to leave declarations unchanged. In check mode, use minimum, patch, minor or major to preview requirement changes without writing files.
     required: false
     default: lockfile
+  ignored_packages:
+    description: Comma- or newline-separated package identities to skip in release checks and keep unchanged during updates.
+    required: false
+  allowed_sources:
+    description: Exact Git repository URLs, one per line. Restricts tag lookups and requires every resolved pin to use an approved source.
+    required: false
   temporary_packages_dir_path:
-    description: Base path inside the checkout for a fresh directory for cloned SwiftPM sources in update mode.
+    description: Base path inside the checkout for cloned SwiftPM sources in update mode without a policy. Isolated updates use RUNNER_TEMP.
     required: false
     default: .spm-tmp
   html_report_path:

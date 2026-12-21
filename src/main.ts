@@ -17,10 +17,11 @@ import { checkReleases, previewStrategy, type ReleaseReport } from './requiremen
 import { buildDependencyGraph, classifyHtmlPackages, scanSelectedProjects } from './report-graph.js';
 import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
-import { hasControlCharacters, isInside, safePath, statIfPresent, writeReport } from './safe-files.js';
+import { hasControlCharacters, isInside, safePath, statIfPresent, replaceFile } from './safe-files.js';
 import { existingOwnedDirectory } from './temp-dir.js';
 import { checkResult, dependencySubmissionRequested, publish, setCheckOutputs } from './publish.js';
-import { validateLockfile } from './validate.js';
+import { packageIdentities, readUpdatePolicy, type UpdatePolicy } from './update-policy.js';
+import { type Selection, prepareIsolatedUpdate, validateLockfile } from './validate.js';
 
 interface ReportOutput {
     input: string;
@@ -45,7 +46,7 @@ function reportOutput(input: string, workspace: string, runnerTemp?: string): Re
 }
 
 function publishReport(output: ReportOutput, name: string, content: string): void {
-    writeReport(output.root, output.file, content);
+    replaceFile(output.root, output.file, content);
     core.setOutput(name, output.input);
     core.info(`Report written: ${logText(output.input)}`);
 }
@@ -71,15 +72,6 @@ function validateDistinctOutputs(outputs: (ReportOutput | undefined)[], lockfile
         }
         destinations.add(destination);
     }
-}
-
-function parseDevPackages(input: string): Set<string> {
-    return new Set(
-        input
-            .split(/[\n,]/)
-            .map((item) => item.trim().toLowerCase())
-            .filter(Boolean)
-    );
 }
 
 function visibleText(value: string): string {
@@ -215,7 +207,12 @@ function validationEnvironment(validationRoot: string): Record<string, string> {
     return env;
 }
 
-async function resolvePackages(args: string[], scratchDirectory: string, validationRoot?: string): Promise<void> {
+async function resolvePackages(
+    args: string[],
+    scratchDirectory: string,
+    validationRoot?: string,
+    strict = true
+): Promise<void> {
     const stdout = xcodeLogger();
     const stderr = xcodeLogger();
     try {
@@ -224,7 +221,7 @@ async function resolvePackages(args: string[], scratchDirectory: string, validat
             [
                 ...args,
                 '-resolvePackageDependencies',
-                ...(validationRoot ? ['-disableAutomaticPackageResolution'] : []),
+                ...(validationRoot && strict ? ['-disableAutomaticPackageResolution'] : []),
                 '-disablePackageRepositoryCache',
                 '-clonedSourcePackagesDirPath',
                 scratchDirectory
@@ -240,6 +237,20 @@ async function resolvePackages(args: string[], scratchDirectory: string, validat
         stdout.finish();
         stderr.finish();
     }
+}
+
+async function prepareUpdate(root: string, selection: Selection, policy?: UpdatePolicy) {
+    if (policy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy);
+    const { lockfile, args } = selection;
+    const update = prepareLockfile(
+        root,
+        lockfile,
+        core.getInput('temporary_packages_dir_path'),
+        process.env.RUNNER_TEMP
+    );
+    await resolvePackages(args, update.scratch.directory);
+    const after = getPackagesWithInfo(safePath(root, lockfile, 'file'));
+    return { ...update, after, diff: comparePackages(update.before, after) };
 }
 
 export async function run(): Promise<void> {
@@ -276,35 +287,31 @@ export async function run(): Promise<void> {
 
     const root = fs.realpathSync(process.cwd());
     const selection = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : undefined);
-    const { args, lockfile: packageResolved, getProjects } = selection;
+    const { lockfile: packageResolved, getProjects } = selection;
 
     const runnerTemp = process.env.RUNNER_TEMP;
     const html = reportOutput(core.getInput('html_report_path'), root, runnerTemp);
     const sbom = reportOutput(core.getInput('sbom_path'), root, runnerTemp);
     if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
-    const devPackages = parseDevPackages(core.getInput('development_packages'));
-
-    const update =
-        mode === 'update'
-            ? prepareLockfile(root, packageResolved, core.getInput('temporary_packages_dir_path'), runnerTemp)
-            : undefined;
-    if (update) await resolvePackages(args, update.scratch.directory);
-
+    const devPackages = packageIdentities(core.getInput('development_packages'));
+    const policy = mode === 'update' || mode === 'check' ? readUpdatePolicy() : undefined;
+    const update = mode === 'update' ? await prepareUpdate(root, selection, policy) : undefined;
     const after =
-        mode === 'validate'
+        update?.after ??
+        (mode === 'validate'
             ? await validateLockfile(root, selection, resolvePackages)
-            : getPackagesWithInfo(safePath(root, packageResolved, 'file'));
-    const diff = update && comparePackages(update.before, after);
+            : getPackagesWithInfo(safePath(root, packageResolved, 'file')));
+    const diff = update?.diff;
     const scan =
         html || strategy
             ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages)
             : undefined;
-    const check = mode === 'check' ? await checkReleases(after, strategy, scan?.requirements) : undefined;
+    const check = mode === 'check' ? await checkReleases(after, strategy, scan?.requirements, policy) : undefined;
     const readOnlyTitle =
         mode === 'validate' ? 'Xcode validated Package.resolved' : 'Offline report from Package.resolved';
     if (sbom) publishReport(sbom, 'sbom_path', generateSbom(after, devPackages));
     if (html && scan) {
-        const latest = update ? await getLatestVersions(after) : undefined;
+        const latest = update ? await getLatestVersions(after, policy) : undefined;
         const directory = update && existingOwnedDirectory(update.scratch);
         const graph = directory ? buildDependencyGraph(after, scan, path.join(directory, 'checkouts')) : undefined;
         const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {

@@ -20470,7 +20470,7 @@ function readRegularBytes(file, maxBytes) {
 function readRegularText(file, maxBytes, preserveBOM = false) {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBOM }).decode(readRegularBytes(file, maxBytes));
 }
-function writeReport(root, file, content) {
+function replaceFile(root, file, content) {
   const target = safePath(root, file, "file", true);
   const parent = import_path.default.dirname(target);
   import_fs2.default.mkdirSync(parent, { recursive: true });
@@ -20804,6 +20804,55 @@ function selectXcodeContainer(root, input, scheme) {
 
 // src/report-git.ts
 var import_node_child_process = require("node:child_process");
+
+// src/update-policy.ts
+function packageIdentities(input) {
+  return new Set(
+    input.split(/[\n,]/).map((item) => item.trim().toLowerCase()).filter(Boolean)
+  );
+}
+function readUpdatePolicy() {
+  const ignored = packageIdentities(getInput("ignored_packages"));
+  const sources = getInput("allowed_sources");
+  if (!sources) return ignored.size ? { ignored } : void 0;
+  const allowed = new Set(
+    sources.split("\n").map((url) => url.trim()).filter(Boolean)
+  );
+  for (const url of allowed) {
+    const source = parseRepositoryUrl(url);
+    if (!source || !source.pathname || source.pathname === "/" || source.password || source.username && source.protocol !== "ssh:" || /[?#,\\\s]/.test(url)) {
+      throw new Error(
+        "allowed_sources requires one complete Git repository URL per line without credentials, queries or fragments."
+      );
+    }
+  }
+  return { ignored, allowed };
+}
+function deniedSource(policy, pin) {
+  return !!policy.allowed && (!policy.allowed.has(pin.url) || !!pin.kind && pin.kind !== "remoteSourceControl");
+}
+function policySkipReason(policy, identity, pin) {
+  if (!policy) return;
+  if (policy.ignored.has(identity)) return "Ignored by ignored_packages";
+  if (deniedSource(policy, pin)) return "Repository outside allowed_sources";
+}
+function assertUpdatePolicy(policy, diff) {
+  if (!policy) return;
+  for (const [identity, pin] of diff.packages) {
+    const name = /^[\w.-]+$/.test(identity) ? identity : "a package";
+    if (pin.status !== "unchanged" && policy.ignored.has(identity)) {
+      throw new Error(`Update blocked: ${name} changed despite ignored_packages.`);
+    }
+    if (pin.after && deniedSource(policy, pin.after)) {
+      throw new Error(`Update blocked: ${name} has a repository outside allowed_sources.`);
+    }
+    if (pin.status === "updated" && (pin.reasons.includes("repository") || pin.reasons.includes("kind"))) {
+      throw new Error(`Update blocked: ${name} changed source.`);
+    }
+  }
+}
+
+// src/report-git.ts
 var CONCURRENCY = 8;
 var QUERY_TIMEOUT_MS = 15e3;
 var LOOKUP_DEADLINE_MS = 3e4;
@@ -20906,11 +20955,15 @@ function lookupVersion(repository, timeoutMs, filter) {
     });
   });
 }
-async function queryTags(packages, filters) {
+async function queryTags(packages, filters, policy) {
   const results = /* @__PURE__ */ new Map();
   const candidates = [];
-  for (const [identity, { url, kind }] of packages) {
-    if (kind && kind !== "remoteSourceControl" || !parseRepositoryUrl(url)) {
+  for (const [identity, pin] of packages) {
+    const { url, kind } = pin;
+    const reason = policySkipReason(policy, identity, pin);
+    if (reason) {
+      results.set(identity, { reason });
+    } else if (kind && kind !== "remoteSourceControl" || !parseRepositoryUrl(url)) {
       results.set(identity, { reason: "Unsupported source" });
     } else if (candidates.length === MAX_QUERIES) {
       results.set(identity, { reason: "Repository lookup limit exceeded" });
@@ -20938,20 +20991,20 @@ async function queryTags(packages, filters) {
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, worker));
   return results;
 }
-async function getLatestVersions(packages) {
+async function getLatestVersions(packages, policy) {
   const latest = /* @__PURE__ */ new Map();
-  for (const [identity, result] of await queryTags(packages)) {
+  for (const [identity, result] of await queryTags(packages, void 0, policy)) {
     if ("version" in result) latest.set(identity, result.version.join("."));
   }
   return latest;
 }
-async function checkPackageUpdates(packages, filters) {
+async function checkPackageUpdates(packages, filters, policy) {
   const eligible = /* @__PURE__ */ new Map();
   for (const [identity, pin] of packages) {
     const current = stableVersion(pin.state?.version ?? "");
     if (current) eligible.set(identity, { url: pin.url, kind: pin.kind, current });
   }
-  const results = await queryTags(eligible, filters);
+  const results = await queryTags(eligible, filters, policy);
   const latest = /* @__PURE__ */ new Map();
   const checks = /* @__PURE__ */ new Map();
   let newerCount = 0;
@@ -21038,17 +21091,19 @@ function describeProposal(plan, result) {
   if (!result.candidate) return "Skipped: No newer stable tag within the strategy and bounds";
   return `Proposed ${result.candidate} (${plan.describe(result.candidate)})`;
 }
-async function checkReleases(pins, strategy, requirements) {
-  if (!strategy) return checkPackageUpdates(pins);
-  if (!requirements) return { ...await checkPackageUpdates(pins), preview: { strategy } };
+async function checkReleases(pins, strategy, requirements, policy) {
+  if (!strategy) return checkPackageUpdates(pins, void 0, policy);
+  if (!requirements) return { ...await checkPackageUpdates(pins, void 0, policy), preview: { strategy } };
   const plans = /* @__PURE__ */ new Map();
   const entries = /* @__PURE__ */ new Map();
   for (const [identity, rules] of requirements) {
-    const plan = planVersion(pins.get(identity), rules, strategy);
+    const pin = pins.get(identity);
+    const reason = policySkipReason(policy, identity, pin);
+    const plan = reason ? "Skipped: " + reason : planVersion(pin, rules, strategy);
     if (typeof plan === "string") entries.set(identity, plan);
     else plans.set(identity, plan);
   }
-  const check = await checkPackageUpdates(pins, plans);
+  const check = await checkPackageUpdates(pins, plans, policy);
   for (const [identity, plan] of plans) {
     entries.set(identity, describeProposal(plan, check.packages.get(identity)));
   }
@@ -22128,8 +22183,10 @@ function copySelection(root, copy, selection, lock) {
     import_fs5.default.mkdirSync(import_path6.default.dirname(target), { recursive: true });
     import_fs5.default.writeFileSync(target, content, { flag: "wx" });
   }
+  const metadata = /* @__PURE__ */ new Map();
+  const definitions = /* @__PURE__ */ new Map();
   let remaining = MAX_METADATA_BYTES2;
-  function metadata(directory, name, optional = false) {
+  function copyMetadata(directory, name, optional = false) {
     const file = safePath(root, import_path6.default.join(directory, name), "file", optional);
     if (optional && !statIfPresent(file)) return;
     const text2 = readRegularText(file, remaining, true);
@@ -22138,20 +22195,31 @@ function copySelection(root, copy, selection, lock) {
     if (UNSUPPORTED_PROJECT_REFERENCE.test(text2)) {
       throw new Error("Validation does not support local packages, nested projects or .xcconfig references.");
     }
+    metadata.set(file, text2);
+    if (name.startsWith("project.")) definitions.set(file, text2);
     write(file, text2);
   }
   if (scheme !== void 0) {
-    metadata(container, "contents.xcworkspacedata");
+    copyMetadata(container, "contents.xcworkspacedata");
     for (const directory of [container, ...projects]) {
-      metadata(directory, import_path6.default.join("xcshareddata", "xcschemes", `${scheme}.xcscheme`), true);
+      copyMetadata(directory, import_path6.default.join("xcshareddata", "xcschemes", `${scheme}.xcscheme`), true);
     }
   }
-  for (const project of projects) metadata(project, "project." + projectFormat(project));
+  for (const project of projects) copyMetadata(project, "project." + projectFormat(project));
   write(selection.lockfile, lock);
-  return { args: xcodeArguments(destination(container), scheme), lockfile: destination(selection.lockfile) };
+  return {
+    args: xcodeArguments(destination(container), scheme),
+    lockfile: destination(selection.lockfile),
+    metadata,
+    projects: definitions,
+    destination
+  };
 }
-async function validateLockfile(root, selection, resolve2) {
-  if (import_os4.default.platform() !== "darwin") throw new Error("mode validate requires macOS and Xcode.");
+function parseLockfile(content) {
+  return parsePackages(new TextDecoder("utf-8", { fatal: true }).decode(content));
+}
+function isolateSelection(root, selection) {
+  if (import_os4.default.platform() !== "darwin") throw new Error("Isolated resolution requires macOS and Xcode.");
   const extension = selection.scheme === void 0 ? ".xcodeproj" : ".xcworkspace";
   if (import_path6.default.extname(selection.container) !== extension)
     throw new Error(`Validation requires a ${extension} directory.`);
@@ -22163,26 +22231,81 @@ async function validateLockfile(root, selection, resolve2) {
   const scratch = createScratchDirectory(temp, "xcode-packages-validate");
   try {
     const copy = import_path6.default.join(scratch.directory, "checkout");
-    const { args, lockfile } = copySelection(root, copy, selection, original);
-    const packages = getPackagesWithInfo(lockfile);
-    for (const pin of packages.values()) {
+    const files = copySelection(root, copy, selection, original);
+    const before = parseLockfile(original);
+    for (const pin of before.values()) {
       if (pin.kind === "localSourceControl" || /^(file:|\/|\.)/i.test(pin.url)) {
         throw new Error("Validation does not support local packages.");
       }
     }
-    try {
-      await resolve2(args, import_path6.default.join(scratch.directory, "clones"), copy);
-    } finally {
-      if (!original.equals(readLockfile(root, selection.lockfile))) {
-        throw new Error("The original Package.resolved changed during validation.");
-      }
-    }
-    if (!original.equals(readLockfile(scratch.directory, lockfile))) {
-      throw new Error("Xcode changed the isolated Package.resolved during validation.");
-    }
-    return packages;
-  } finally {
+    return { ...files, scratch, copy, before, original };
+  } catch (error2) {
     removeOwnedDirectory(scratch);
+    throw error2;
+  }
+}
+function assertUnchanged(root, metadata, destination) {
+  for (const [file, text2] of metadata) {
+    if (readRegularText(
+      safePath(root, destination ? destination(file) : file, "file"),
+      MAX_METADATA_BYTES2,
+      true
+    ) !== text2)
+      throw new Error("Xcode metadata changed during resolution.");
+  }
+}
+function assertOriginal(root, file, original) {
+  if (!original.equals(readLockfile(root, file)))
+    throw new Error("The original Package.resolved changed during validation.");
+}
+async function validateResolution(stage, resolve2, lock) {
+  await resolve2(stage.args, import_path6.default.join(stage.scratch.directory, "clones"), stage.copy);
+  if (!lock.equals(readLockfile(stage.scratch.directory, stage.lockfile))) {
+    throw new Error("Xcode changed the isolated Package.resolved during validation.");
+  }
+}
+async function validateLockfile(root, selection, resolve2) {
+  const stage = isolateSelection(root, selection);
+  try {
+    await validateResolution(stage, resolve2, stage.original);
+    return stage.before;
+  } finally {
+    try {
+      assertOriginal(root, selection.lockfile, stage.original);
+    } finally {
+      removeOwnedDirectory(stage.scratch);
+    }
+  }
+}
+async function prepareIsolatedUpdate(root, selection, resolve2, policy) {
+  const stage = isolateSelection(root, selection);
+  const { scratch, copy, args, before, original, lockfile, metadata } = stage;
+  try {
+    let finishResolution2 = function() {
+      removeOwnedDirectory(scratch);
+      assertUnchanged(root, metadata);
+      assertOriginal(root, selection.lockfile, original);
+      if (diff.changeCount) replaceFile(root, selection.lockfile, lock);
+    };
+    var finishResolution = finishResolution2;
+    import_fs5.default.unlinkSync(lockfile);
+    await resolve2(args, scratch.directory, copy, false);
+    const proposed = readLockfile(scratch.directory, lockfile);
+    let after = parseLockfile(proposed);
+    let diff = comparePackages(before, after);
+    const lock = diff.changeCount ? proposed : original;
+    if (!diff.changeCount && !proposed.equals(original)) {
+      after = before;
+      diff = comparePackages(before, before);
+      replaceFile(scratch.directory, lockfile, original);
+    }
+    assertUpdatePolicy(policy, diff);
+    await validateResolution(stage, resolve2, lock);
+    assertUnchanged(scratch.directory, metadata, stage.destination);
+    return { before, after, diff, scratch, metadata, original, lock, finishResolution: finishResolution2 };
+  } catch (error2) {
+    removeOwnedDirectory(scratch);
+    throw error2;
   }
 }
 
@@ -22202,7 +22325,7 @@ function reportOutput(input, workspace, runnerTemp) {
   throw new Error("Report output must be inside the checkout or RUNNER_TEMP.");
 }
 function publishReport(output, name, content) {
-  writeReport(output.root, output.file, content);
+  replaceFile(output.root, output.file, content);
   setOutput(name, output.input);
   info(`Report written: ${logText(output.input)}`);
 }
@@ -22227,11 +22350,6 @@ function validateDistinctOutputs(outputs, lockfile) {
     }
     destinations.add(destination);
   }
-}
-function parseDevPackages(input) {
-  return new Set(
-    input.split(/[\n,]/).map((item) => item.trim().toLowerCase()).filter(Boolean)
-  );
 }
 function visibleText(value) {
   return value.replace(
@@ -22350,7 +22468,7 @@ function validationEnvironment(validationRoot) {
   }
   return env;
 }
-async function resolvePackages(args, scratchDirectory, validationRoot) {
+async function resolvePackages(args, scratchDirectory, validationRoot, strict = true) {
   const stdout = xcodeLogger();
   const stderr = xcodeLogger();
   try {
@@ -22359,7 +22477,7 @@ async function resolvePackages(args, scratchDirectory, validationRoot) {
       [
         ...args,
         "-resolvePackageDependencies",
-        ...validationRoot ? ["-disableAutomaticPackageResolution"] : [],
+        ...validationRoot && strict ? ["-disableAutomaticPackageResolution"] : [],
         "-disablePackageRepositoryCache",
         "-clonedSourcePackagesDirPath",
         scratchDirectory
@@ -22375,6 +22493,19 @@ async function resolvePackages(args, scratchDirectory, validationRoot) {
     stdout.finish();
     stderr.finish();
   }
+}
+async function prepareUpdate(root, selection, policy) {
+  if (policy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy);
+  const { lockfile, args } = selection;
+  const update = prepareLockfile(
+    root,
+    lockfile,
+    getInput("temporary_packages_dir_path"),
+    process.env.RUNNER_TEMP
+  );
+  await resolvePackages(args, update.scratch.directory);
+  const after = getPackagesWithInfo(safePath(root, lockfile, "file"));
+  return { ...update, after, diff: comparePackages(update.before, after) };
 }
 async function run() {
   const mode = getInput("mode") || "update";
@@ -22403,22 +22534,22 @@ async function run() {
     warning("scheme input is ignored when project_file is used without workspace_file.");
   const root = import_fs6.default.realpathSync(process.cwd());
   const selection = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : void 0);
-  const { args, lockfile: packageResolved, getProjects } = selection;
+  const { lockfile: packageResolved, getProjects } = selection;
   const runnerTemp = process.env.RUNNER_TEMP;
   const html = reportOutput(getInput("html_report_path"), root, runnerTemp);
   const sbom = reportOutput(getInput("sbom_path"), root, runnerTemp);
   if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
-  const devPackages = parseDevPackages(getInput("development_packages"));
-  const update = mode === "update" ? prepareLockfile(root, packageResolved, getInput("temporary_packages_dir_path"), runnerTemp) : void 0;
-  if (update) await resolvePackages(args, update.scratch.directory);
-  const after = mode === "validate" ? await validateLockfile(root, selection, resolvePackages) : getPackagesWithInfo(safePath(root, packageResolved, "file"));
-  const diff = update && comparePackages(update.before, after);
+  const devPackages = packageIdentities(getInput("development_packages"));
+  const policy = mode === "update" || mode === "check" ? readUpdatePolicy() : void 0;
+  const update = mode === "update" ? await prepareUpdate(root, selection, policy) : void 0;
+  const after = update?.after ?? (mode === "validate" ? await validateLockfile(root, selection, resolvePackages) : getPackagesWithInfo(safePath(root, packageResolved, "file")));
+  const diff = update?.diff;
   const scan = html || strategy ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages) : void 0;
-  const check = mode === "check" ? await checkReleases(after, strategy, scan?.requirements) : void 0;
+  const check = mode === "check" ? await checkReleases(after, strategy, scan?.requirements, policy) : void 0;
   const readOnlyTitle = mode === "validate" ? "Xcode validated Package.resolved" : "Offline report from Package.resolved";
   if (sbom) publishReport(sbom, "sbom_path", generateSbom(after, devPackages));
   if (html && scan) {
-    const latest = update ? await getLatestVersions(after) : void 0;
+    const latest = update ? await getLatestVersions(after, policy) : void 0;
     const directory = update && existingOwnedDirectory(update.scratch);
     const graph = directory ? buildDependencyGraph(after, scan, import_path7.default.join(directory, "checkouts")) : void 0;
     const content = generateHtmlReport(diff ?? comparePackages(after, after), scan.development, latest, graph, {

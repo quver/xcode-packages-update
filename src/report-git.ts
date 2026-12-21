@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { PackageInfo } from './packages.js';
 import { parseRepositoryUrl } from './repository-url.js';
+import { policySkipReason, type UpdatePolicy } from './update-policy.js';
 
 const CONCURRENCY = 8;
 const QUERY_TIMEOUT_MS = 15_000;
@@ -136,12 +137,17 @@ function lookupVersion(repository: string, timeoutMs: number, filter?: TagFilter
 /** One shared budget. Wait for the process pipes to close before reusing a slot. */
 async function queryTags(
     packages: ReadonlyMap<string, Source>,
-    filters?: ReadonlyMap<string, TagFilter>
+    filters?: ReadonlyMap<string, TagFilter>,
+    policy?: UpdatePolicy
 ): Promise<Map<string, TagLookup>> {
     const results = new Map<string, TagLookup>();
     const candidates: [string, string][] = [];
-    for (const [identity, { url, kind }] of packages) {
-        if ((kind && kind !== 'remoteSourceControl') || !parseRepositoryUrl(url)) {
+    for (const [identity, pin] of packages) {
+        const { url, kind } = pin;
+        const reason = policySkipReason(policy, identity, pin);
+        if (reason) {
+            results.set(identity, { reason });
+        } else if ((kind && kind !== 'remoteSourceControl') || !parseRepositoryUrl(url)) {
             results.set(identity, { reason: 'Unsupported source' });
         } else if (candidates.length === MAX_QUERIES) {
             results.set(identity, { reason: 'Repository lookup limit exceeded' });
@@ -173,9 +179,12 @@ async function queryTags(
 }
 
 /** Latest tags are supplementary report data. */
-export async function getLatestVersions(packages: ReadonlyMap<string, Source>): Promise<Map<string, string>> {
+export async function getLatestVersions(
+    packages: ReadonlyMap<string, Source>,
+    policy?: UpdatePolicy
+): Promise<Map<string, string>> {
     const latest = new Map<string, string>();
-    for (const [identity, result] of await queryTags(packages)) {
+    for (const [identity, result] of await queryTags(packages, undefined, policy)) {
         if ('version' in result) latest.set(identity, result.version.join('.'));
     }
     return latest;
@@ -196,7 +205,8 @@ export interface UpdateCheck {
 /** A newer tag is a candidate, not a guarantee that the project can resolve it. */
 export async function checkPackageUpdates(
     packages: ReadonlyMap<string, PackageInfo>,
-    filters?: ReadonlyMap<string, TagFilter>
+    filters?: ReadonlyMap<string, TagFilter>,
+    policy?: UpdatePolicy
 ): Promise<UpdateCheck> {
     const eligible = new Map<string, Source & { current: number[] }>();
     for (const [identity, pin] of packages) {
@@ -205,7 +215,7 @@ export async function checkPackageUpdates(
         if (current) eligible.set(identity, { url: pin.url, kind: pin.kind, current });
     }
 
-    const results = await queryTags(eligible, filters);
+    const results = await queryTags(eligible, filters, policy);
     const latest = new Map<string, string>();
     const checks = new Map<string, PackageCheck>();
     let newerCount = 0;

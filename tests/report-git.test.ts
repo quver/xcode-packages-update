@@ -55,6 +55,19 @@ describe('latest tag lookups', () => {
         await expect(versions).resolves.toEqual(new Map([['remote', '2.0.0']]));
     });
 
+    test('applies policy before budgeting supplementary report lookups', async () => {
+        const git = new GitProcess();
+        spawn.mockReturnValueOnce(git);
+        const packages = new Map(Array.from({ length: 130 }, (_, i) => [String(i), remote(String(i))]));
+        const policy = { ignored: new Set(['128']), allowed: new Set([repository('128'), repository('129')]) };
+        const versions = getLatestVersions(packages, policy);
+        expect(spawn).toHaveBeenCalledOnce();
+        expect(spawn.mock.calls[0][1].at(-1)).toBe(repository('129'));
+        git.stdout.write(tagLine('v2.0.0'));
+        git.emit('close', 0);
+        await expect(versions).resolves.toEqual(new Map([['129', '2.0.0']]));
+    });
+
     test('terminates the Git process group at the deadline and waits for close', async () => {
         vi.useFakeTimers();
         const kill = vi.spyOn(process, 'kill').mockReturnValue(true);

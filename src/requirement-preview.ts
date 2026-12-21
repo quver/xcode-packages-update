@@ -1,3 +1,4 @@
+import { policySkipReason, type UpdatePolicy } from './update-policy.js';
 import type { PackageInfo } from './packages.js';
 import type { PackageRequirement } from './project-declarations.js';
 import {
@@ -89,20 +90,23 @@ function describeProposal(plan: VersionPlan, result: PackageCheck): string {
 export async function checkReleases(
     pins: ReadonlyMap<string, PackageInfo>,
     strategy: Strategy | undefined,
-    requirements?: ReadonlyMap<string, PackageRequirement[]>
+    requirements?: ReadonlyMap<string, PackageRequirement[]>,
+    policy?: UpdatePolicy
 ): Promise<ReleaseReport> {
-    if (!strategy) return checkPackageUpdates(pins);
-    if (!requirements) return { ...(await checkPackageUpdates(pins)), preview: { strategy } };
+    if (!strategy) return checkPackageUpdates(pins, undefined, policy);
+    if (!requirements) return { ...(await checkPackageUpdates(pins, undefined, policy)), preview: { strategy } };
 
     const plans = new Map<string, VersionPlan>();
     const entries = new Map<string, string>();
     for (const [identity, rules] of requirements) {
-        const plan = planVersion(pins.get(identity)!, rules, strategy);
+        const pin = pins.get(identity)!;
+        const reason = policySkipReason(policy, identity, pin);
+        const plan = reason ? 'Skipped: ' + reason : planVersion(pin, rules, strategy);
         if (typeof plan === 'string') entries.set(identity, plan);
         else plans.set(identity, plan);
     }
 
-    const check = await checkPackageUpdates(pins, plans);
+    const check = await checkPackageUpdates(pins, plans, policy);
     for (const [identity, plan] of plans) {
         entries.set(identity, describeProposal(plan, check.packages.get(identity)!));
     }
