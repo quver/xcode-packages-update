@@ -8,11 +8,11 @@ const options = {
     sha: 'a'.repeat(40),
     ref: 'refs/heads/main',
     runId: '123',
-    project: 'apps/Swift App.xcodeproj',
+    project: 'apps/Swift Demo App.xcodeproj',
     workspace: ''
 };
 const endpoint = 'https://api.github.com/repos/owner/repo';
-const file = 'apps/Swift App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved';
+const file = 'apps/Swift Demo App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved';
 const pin = {
     identity: 'example',
     kind: 'remoteSourceControl',
@@ -51,7 +51,7 @@ describe('publishing a dependency snapshot', () => {
         accept(JSON.stringify({ version: 2, pins: [pin, secondPin] }));
         await expect(submitDependencies(options)).resolves.toBe(4321);
         expect(request).toHaveBeenCalledTimes(2);
-        expect(request.mock.calls[0][0]).toBe(`${endpoint}/contents/${file.replace(' ', '%20')}?ref=${options.sha}`);
+        expect(request.mock.calls[0][0]).toBe(`${endpoint}/contents/${file.replaceAll(' ', '%20')}?ref=${options.sha}`);
         expect(request.mock.calls[1][0]).toBe(`${endpoint}/dependency-graph/snapshots`);
         for (const [index, [, init]] of request.mock.calls.entries()) {
             expect(init).toMatchObject({
@@ -112,10 +112,10 @@ describe('publishing a dependency snapshot', () => {
     test('keeps the correlator stable across runs and distinct for two projects with the same basename', async () => {
         for (let i = 0; i < 3; i++) accept();
         await submitDependencies(options);
-        await submitDependencies({ ...options, project: 'other/Swift App.xcodeproj' });
+        await submitDependencies({ ...options, project: 'other/Swift Demo App.xcodeproj' });
         await submitDependencies({
             ...options,
-            project: './apps//Swift App.xcodeproj',
+            project: './apps//Swift Demo App.xcodeproj',
             sha: 'c'.repeat(40),
             runId: '456'
         });
