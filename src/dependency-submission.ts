@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { version } from '../package.json';
-import { type GitHubCredentials, githubRequest, isId, validateCredentials } from './github.js';
+import { type GitHubCredentials, githubRequest, isId, readBody, validateCredentials } from './github.js';
 import { MAX_LOCKFILE_BYTES, parsePackages } from './packages.js';
 import { lockfilePath } from './project-paths.js';
 import { parseProject } from './project-syntax.js';
@@ -22,9 +22,12 @@ const DETECTOR = {
     url: 'https://github.com/quver/xcode-packages-update'
 };
 
-function manifestPath({ project, workspace }: Submission): string {
+export function manifestPath(
+    { project, workspace }: Pick<Submission, 'project' | 'workspace'>,
+    operation = 'Dependency submission'
+): string {
     if (Boolean(project) === Boolean(workspace)) {
-        throw new Error('Dependency submission requires exactly one project_file or workspace_file.');
+        throw new Error(operation + ' requires exactly one project_file or workspace_file.');
     }
     const input = project || workspace;
     if (
@@ -35,22 +38,9 @@ function manifestPath({ project, workspace }: Submission): string {
         /(?:^|\/)(?:\.\.|\.git)(?:\/|$)/i.test(input) ||
         path.posix.extname(input) !== (workspace ? '.xcworkspace' : '.xcodeproj')
     ) {
-        throw new Error('Dependency submission requires a repository-relative Xcode project or workspace path.');
+        throw new Error(operation + ' requires a repository-relative Xcode project or workspace path.');
     }
     return lockfilePath(input, Boolean(workspace));
-}
-
-/** Read the actual byte stream. GitHub may omit Content-Length or compress the body. */
-async function readBody(response: Response, limit: number): Promise<string> {
-    if (!response.body) throw new Error();
-    const decoder = new TextDecoder('utf-8', { fatal: true });
-    let text = '';
-    for await (const chunk of response.body) {
-        limit -= chunk.byteLength;
-        if (limit < 0) throw new Error();
-        text += decoder.decode(chunk, { stream: true });
-    }
-    return text + decoder.decode();
 }
 
 async function request(options: Submission, resource: string, snapshot?: object): Promise<string> {

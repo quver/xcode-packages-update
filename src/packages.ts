@@ -105,6 +105,12 @@ export type ComparedPin =
     | { status: 'added'; before?: never; after: PackageInfo }
     | { status: 'updated' | 'unchanged'; before: PackageInfo; after: PackageInfo; reasons: PinField[] };
 
+export function pinChangeNote(pin: ComparedPin): string {
+    if (pin.status !== 'updated' || pin.before.version !== pin.after.version) return '';
+    const fields = pin.reasons.map((field) => (field === 'kind' ? 'source kind' : field));
+    return ' (' + fields.join(' and ') + ' changed)';
+}
+
 export interface CompareResult {
     packages: ReadonlyMap<string, ComparedPin>;
     current: ReadonlyMap<string, PackageInfo>;

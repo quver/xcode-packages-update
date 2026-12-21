@@ -2,11 +2,14 @@ import * as core from '@actions/core';
 import fs from 'node:fs';
 import { type DependabotOptions, triggerDependabotUpdate, validateDependabotOptions } from './dependabot.js';
 import { submitDependencies } from './dependency-submission.js';
+import { verifyNativeProposal } from './native-proposal.js';
+import { publishNative } from './native-pull-request.js';
+import { validateCredentials } from './github.js';
 import type { UpdateCheck } from './report-git.js';
 
 type CheckFlags = Pick<UpdateCheck, 'updatesAvailable' | 'checkComplete'>;
 
-function context() {
+export function context() {
     return {
         repository: process.env.GITHUB_REPOSITORY,
         sha: process.env.GITHUB_SHA,
@@ -25,7 +28,7 @@ export function setCheckOutputs({ updatesAvailable, checkComplete }: CheckFlags)
     core.setOutput('checkComplete', String(checkComplete));
 }
 
-function trustedCheck(): CheckFlags & { repository: string; sha: string; ref: string; runId: string } {
+function trustedContext() {
     const current = context();
     const { repository, ref, sha, runId, attempt } = current;
     if (
@@ -44,16 +47,24 @@ function trustedCheck(): CheckFlags & { repository: string; sha: string; ref: st
     }
 
     let event;
-    let result;
     try {
         event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH!, 'utf8'));
-        result = JSON.parse(core.getInput('check_result'));
     } catch {
-        throw new Error('Expected the GitHub event and check_result from this run.');
+        throw new Error('Expected the GitHub event from this run.');
     }
     const branch = event?.repository?.default_branch;
     if (typeof branch !== 'string' || ref !== `refs/heads/${branch}` || event.repository.full_name !== repository) {
         throw new Error('Publishing requires the default branch of this repository.');
+    }
+    return { repository, sha, ref, runId, attempt };
+}
+
+function trustedCheck(current: ReturnType<typeof trustedContext>): CheckFlags {
+    let result;
+    try {
+        result = JSON.parse(core.getInput('check_result'));
+    } catch {
+        throw new Error('Expected check_result from this run.');
     }
     if (!Object.entries(current).every(([key, value]) => result?.[key] === value)) {
         throw new Error('check_result does not match this repository, commit, ref and workflow run attempt.');
@@ -63,7 +74,7 @@ function trustedCheck(): CheckFlags & { repository: string; sha: string; ref: st
     if (typeof checkComplete !== 'boolean' || (updatesAvailable !== 'true' && updatesAvailable !== noMatch)) {
         throw new Error('Invalid release check flags in check_result.');
     }
-    return { repository, sha, ref, runId, updatesAvailable, checkComplete };
+    return { updatesAvailable, checkComplete };
 }
 
 function publishSummary(text: string): void {
@@ -97,38 +108,65 @@ function dependabotOptions(repository: string, token: string): DependabotOptions
 export async function publish(): Promise<void> {
     const provider = core.getInput('update_provider');
     const submit = dependencySubmissionRequested();
-    if (provider && provider !== 'dependabot')
-        throw new Error('Publishing only supports update_provider set to dependabot.');
+    const native = provider === 'native';
+    if (provider && !native && provider !== 'dependabot')
+        throw new Error('Publishing supports update_provider set to dependabot or native.');
+    const path = core.getInput('native_proposal_path');
+    const digest = core.getInput('native_proposal_sha256');
+    if (native && (!path || !digest))
+        throw new Error('Native publishing requires native_proposal_path and native_proposal_sha256.');
+    if (!native && (path || digest)) throw new Error('Only native publishing accepts a native proposal.');
+    if (!native && (core.getInput('update_strategy') || 'lockfile') !== 'lockfile') {
+        throw new Error('Only native publishing accepts an update_strategy for requirements.');
+    }
+
     if (!provider && !submit) throw new Error('Publishing requires update_provider or dependency_submission.');
-    const { repository, sha, ref, runId, updatesAvailable, checkComplete } = trustedCheck();
-    setCheckOutputs({ updatesAvailable, checkComplete });
-    if (!checkComplete) core.warning('The release check was incomplete. Some packages could not be checked.');
+    const current = trustedContext();
+    const { repository } = current;
+    const check = !native || submit ? trustedCheck(current) : undefined;
+    if (check) {
+        setCheckOutputs(check);
+        if (!check.checkComplete) core.warning('The release check was incomplete. Some packages could not be checked.');
+    }
     const token = core.getInput('github_token');
-    const update = provider && updatesAvailable === 'true' ? dependabotOptions(repository, token) : undefined;
-    if (submit || update) {
+    const update =
+        provider === 'dependabot' && check?.updatesAvailable === 'true'
+            ? dependabotOptions(repository, token)
+            : undefined;
+    if (submit || update || native) {
         if (!token) throw new Error('Publishing requires github_token with Contents write permission.');
         core.setSecret(token);
     }
+    const options = { ...current, token };
+    if (native) validateCredentials(options);
+    const proposal = native ? await verifyNativeProposal(options) : undefined;
 
     const summary: string[] = [];
     if (submit) {
         // Check both configurations before the first write.
         if (update) validateDependabotOptions(update);
         const id = await submitDependencies({
-            repository,
-            token,
-            sha,
-            ref,
-            runId,
+            ...options,
             project: core.getInput('project_file'),
             workspace: core.getInput('workspace_file')
         });
         core.setOutput('dependency_snapshot_id', String(id));
         summary.push(`Submitted dependency snapshot ${id}.`);
     }
+    if (proposal) {
+        const number = await publishNative(options, proposal);
+        if (number) {
+            const url = `https://github.com/${repository}/pull/${number}`;
+            core.setOutput('native_pull_request', String(number));
+            core.setOutput('native_pull_request_url', url);
+            summary.push(`Swift package update [#${number}](${url}).`);
+        } else {
+            summary.push('No changes to publish.');
+        }
+    }
     if (!update) {
-        if (provider) {
-            const reason = checkComplete ? 'No newer stable tags found.' : 'Release availability is unknown.';
+        if (provider === 'dependabot') {
+            const reason = check?.checkComplete ? 'No newer stable tags found.' : 'Release availability is unknown.';
             summary.push(`${reason} Skipped Dependabot.`);
         }
         publishSummary(summary.join(' '));

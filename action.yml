@@ -3,18 +3,24 @@ description: Manage Swift packages with Xcode, check Git tags, report offline or
 
 inputs:
   mode:
-    description: Use update or validate with Xcode, check for new Git tags, report offline or publish to submit dependencies or request a Dependabot update.
+    description: Use update or validate with Xcode, check for new Git tags, report offline or publish to submit dependencies or request a Dependabot update or native pull request.
     required: false
     default: update
   update_provider:
-    description: Set to dependabot only in publish mode to trigger a configured Swift version update.
+    description: Choose dependabot or native in publish mode to request a Swift update.
+    required: false
+  native_proposal_path:
+    description: Optional output file in update mode. In native publish mode, pass the downloaded proposal from the same run.
+    required: false
+  native_proposal_sha256:
+    description: In native publish mode, pass the SHA-256 output directly from the update job.
     required: false
   dependency_submission:
     description: In publish mode, submit the committed Swift pins to the GitHub dependency graph for one project or workspace.
     required: false
     default: 'false'
   github_token:
-    description: Token with Contents write permission for publish mode only. Provide it in a separate trusted job.
+    description: Token with Contents write permission for publish mode only. Native updates also need pull requests write permission. Provide it in a separate trusted job.
     required: false
   check_result:
     description: Pass the check_result output of the check job from this same trusted workflow run and attempt.
@@ -32,10 +38,10 @@ inputs:
     description: Path to the .xcodeproj within the checkout. Mutually exclusive with workspace_file.
     required: false
   workspace_file:
-    description: Path to the .xcworkspace within the checkout. Mutually exclusive with project_file. Requires scheme outside publish mode.
+    description: Path to the .xcworkspace within the checkout. Mutually exclusive with project_file. Requires scheme for local modes and native publication.
     required: false
   scheme:
-    description: Xcode scheme to use. Required when workspace_file is provided outside publish mode. Must be a shared scheme. Ignored when using project_file.
+    description: Xcode scheme to use. Required for local modes and native publication with workspace_file. Must be a shared scheme. Ignored when using project_file.
     required: false
   update_strategy:
     description: Use lockfile to leave declarations unchanged. Use minimum, patch, minor or major to preview requirements in check mode or apply them with Xcode in update mode.
@@ -74,6 +80,14 @@ inputs:
     default: ''
 
 outputs:
+  native_proposal_path:
+    description: Path to the proposal exported after Xcode validation in update mode.
+  native_proposal_sha256:
+    description: SHA-256 digest of the exported native proposal.
+  native_pull_request:
+    description: Number of the native pull request, when published.
+  native_pull_request_url:
+    description: URL of the native pull request, when published.
   check_result:
     description: Release check flags and GitHub workflow context for the separate publish job.
   dependency_snapshot_id:

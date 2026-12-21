@@ -750,3 +750,35 @@ test.each(['checkout', 'copy'])(
         expect(fs.readdirSync(runner)).toEqual([]);
     }
 );
+
+test('exports a validated native lockfile without a release check or a write token', async () => {
+    const file = path.join(runner, 'proposal.json');
+    const changed = fs.readFileSync(lockfile, 'utf8').replace('"1.0.0"', '"1.2.1"');
+    inputs.set('native_proposal_path', file);
+    propose(changed);
+    await run();
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(tags).not.toHaveBeenCalled();
+    const proposal = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(proposal.lockfile).toBe(projectLock);
+    expect(proposal.resolved).toBe(changed);
+    expect(outputs.get('native_proposal_sha256')).toMatch(/^[a-f0-9]{64}$/);
+    expect(outputs.get('native_proposal_path')).toBe(file);
+});
+
+test.each(['native_proposal_path', 'native_proposal_sha256'])(
+    'rejects %s in validate before launching Xcode',
+    async (key) => {
+        inputs.set(key, 'input');
+        await expect(run()).rejects.toThrow('publish mode');
+        expect(exec).not.toHaveBeenCalled();
+    }
+);
+
+test('rejects overlapping proposal and report paths before moving the lockfile', async () => {
+    inputs.set('mode', 'update');
+    inputs.set('native_proposal_path', 'sbom.json');
+    inputs.set('sbom_path', 'sbom.json');
+    await expect(run()).rejects.toThrow('own path');
+    expect(exec).not.toHaveBeenCalled();
+});

@@ -37,6 +37,21 @@ function inspectWorkspace(root: string, workspace: string, scheme?: string) {
         return { projects: [], complete: false, schemeFound: false };
     }
 
+    return workspaceReferences(
+        workspace,
+        contents,
+        (target) => safePath(root, target, 'directory'),
+        scheme === undefined ? undefined : (project) => hasSharedScheme(root, project, scheme)
+    );
+}
+
+/** The same workspace locations must select projects in the checkout and at the published commit. */
+export function workspaceReferences(
+    workspace: string,
+    contents: string,
+    resolve: (target: string) => string,
+    hasScheme?: (project: string) => boolean
+) {
     const workspaceDir = path.dirname(workspace);
     const groups: (string | undefined)[] = [workspaceDir];
     const projects = new Set<string>();
@@ -74,12 +89,12 @@ function inspectWorkspace(root: string, workspace: string, scheme?: string) {
         const reportable = references++ < MAX_PROJECT_REFERENCES;
         if (!reportable) {
             complete = false;
-            if (scheme === undefined || schemeFound) break;
+            if (!hasScheme || schemeFound) break;
         }
         try {
-            const project = safePath(root, target, 'directory');
+            const project = resolve(target);
             if (reportable) projects.add(project);
-            if (scheme !== undefined && !schemeFound) schemeFound = hasSharedScheme(root, project, scheme);
+            if (hasScheme && !schemeFound) schemeFound = hasScheme(project);
         } catch {
             complete = false;
         }

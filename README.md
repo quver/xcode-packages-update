@@ -11,7 +11,7 @@
 
 </div>
 
-Update Swift Package Manager dependencies or validate the current pins with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. Use a separate publishing job to request Dependabot updates or submit committed Swift packages to GitHub's dependency graph. All local modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
+Update Swift Package Manager dependencies or validate the current pins with Xcode, check for newer stable Git tags, or inspect the current `Package.resolved` offline. Use a separate publishing job to open native PRs, request Dependabot updates or submit committed Swift packages to GitHub's dependency graph. All local modes can generate an **HTML dependency report** and a **CycloneDX SBOM**.
 
 ## Features
 
@@ -122,6 +122,74 @@ with:
 With either rule set, `update` resolves a temporary copy in `RUNNER_TEMP` and rejects source changes for existing package identities. Xcode must validate the proposed lockfile unchanged before the action replaces the original. This requires an existing lockfile and the same [project layout as validation](#validate-pinned-versions-with-xcode).
 
 These rules apply to the action's Git lookups and proposed updates. They do not restrict network access by Xcode, Git redirects or local Git configuration. Configure Dependabot separately in `.github/dependabot.yml`.
+
+### Open a native Swift package PR
+
+Use `update_provider: native` to publish an Xcode-validated update without a second updater. A pin change or a requirement change is sufficient. An empty diff skips the PR.
+
+Choose a protected default branch on GitHub.com and a trusted push, schedule or manual run. Pin both invocations to the same reviewed commit. Let only the macOS job run project tools. Pass the digest directly as a job output and download the artifact from that same run and attempt. Never accept either value from a pull request or a workflow input.
+
+```yaml
+name: Update Swift packages
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  update:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.packages.outputs.native_proposal_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: quver/xcode-packages-update@REVIEWED_COMMIT_SHA
+        id: packages
+        with:
+          mode: update
+          project_file: MyApp.xcodeproj
+          update_strategy: minimum
+          native_proposal_path: ${{ runner.temp }}/proposal.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swift-proposal-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proposal.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: update
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: swift-proposal-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/input
+      - uses: quver/xcode-packages-update@REVIEWED_COMMIT_SHA
+        with:
+          mode: publish
+          update_provider: native
+          project_file: MyApp.xcodeproj
+          update_strategy: minimum
+          native_proposal_path: ${{ runner.temp }}/input/proposal.json
+          native_proposal_sha256: ${{ needs.update.outputs.digest }}
+          github_token: ${{ github.token }}
+```
+
+- This example opts into raising minimum versions. Omit `update_strategy` in both jobs for lockfile-only changes. Repeat any `allowed_sources` and `ignored_packages` in the publish job. For a workspace, use the same `workspace_file` and shared `scheme` in both jobs.
+- Enable [GitHub Actions pull request creation](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository) for `GITHUB_TOKEN`. PR runs can require approval. For automatic downstream CI, use a GitHub App installation token scoped to the same permissions. The action expects [verified bot commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification#signature-verification-for-bots).
+- Export requires an existing committed lockfile and the [isolated validation layout](#validate-pinned-versions-with-xcode). The artifact includes the resolved lockfile, metadata paths and checksums. Treat it as repository data. The digest protects transfer only when it comes directly from a trusted job.
+- The publisher checks the workflow context and base files at the triggering SHA, reapplies the policy, reconstructs the permitted version edits and compares the result with the validated snapshot. It accepts a complete Git tree and up to 64 regular, non-executable files totaling 32 MiB. No checkout is required.
+- The action reuses a branch per lockfile and updates the open PR without force pushing. On a changed base or a conflicting update, inspect the branch and rerun both jobs on the current default branch. Retrying an identical update may create an unreferenced Git object to verify the bot, without adding a commit to the branch.
+- Add `dependency_submission: true` and the trusted `check_result` from a separate check in the same run to submit the committed snapshot before the PR. A native PR alone needs no check job.
 
 ### Ask Dependabot to update Swift packages
 
@@ -357,14 +425,14 @@ Maintainers of this repository should also follow the [Release and Codecov envir
 
 ## Inputs
 
-Choose exactly one project or workspace for local modes and for dependency submission. For Dependabot alone, omit both paths. A `publish` job needs no scheme or report paths.
+Choose exactly one project or workspace for local modes, native PRs and dependency submission. For Dependabot alone, omit both paths. Only native workspace publication requires a shared scheme in `publish`.
 
 | Input                         | Required                       | Default        | Description                                                                                                                                                                        |
 | ----------------------------- | ------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mode`                        | No                             | `update`       | `update` resolves with Xcode. `validate` verifies the pins with Xcode. `check` looks for newer stable Git tags. `report` reads the lockfile offline. `publish` submits via GitHub. |
 | `project_file`                | Local, unless `workspace_file` | —              | Path to the `.xcodeproj` file. Mutually exclusive with `workspace_file`.                                                                                                           |
 | `workspace_file`              | Local, unless `project_file`   | —              | Path to the `.xcworkspace` file. Mutually exclusive with `project_file`.                                                                                                           |
-| `scheme`                      | Local workspace only           | —              | Shared Xcode scheme. Required with `workspace_file` outside publish mode.                                                                                                          |
+| `scheme`                      | Local or native workspace      | —              | Shared Xcode scheme. Required for local modes and native PRs with `workspace_file`.                                                                                                |
 | `update_strategy`             | No                             | `lockfile`     | Preview (`check`) or apply (`update`) requirement changes with `minimum`, `patch`, `minor` or `major`.                                                                             |
 | `ignored_packages`            | No                             | —              | Package identities to skip in Git lookups and keep unchanged in updates.                                                                                                           |
 | `allowed_sources`             | No                             | —              | Exact Git locations for tag lookups and resolved pins, one per line.                                                                                                               |
@@ -373,9 +441,11 @@ Choose exactly one project or workspace for local modes and for dependency submi
 | `sbom_path`                   | No                             | —              | Output path for the CycloneDX 1.6 SBOM, inside the checkout or `RUNNER_TEMP`.                                                                                                      |
 | `development_packages`        | No                             | —              | Newline- or comma-separated list of package identities to treat as development-only. Overrides HTML classification and sets SBOM exclusions.                                       |
 | `dependency_submission`       | No                             | `false`        | Submit a complete snapshot of the committed lockfile in publish mode.                                                                                                              |
-| `update_provider`             | No                             | —              | Set to `dependabot` in publish mode to request Swift updates.                                                                                                                      |
-| `check_result`                | Publish only                   | —              | Pass the check output directly from the same workflow run and attempt.                                                                                                             |
-| `github_token`                | For a GitHub API call          | —              | GitHub token with Contents write permission in the target repository.                                                                                                              |
+| `native_proposal_path`        | Native                         | —              | Output JSON file for update or downloaded input file for native publish.                                                                                                           |
+| `native_proposal_sha256`      | Native publish                 | —              | Digest from the corresponding update job.                                                                                                                                          |
+| `update_provider`             | No                             | —              | Select `dependabot` or `native` in publish mode.                                                                                                                                   |
+| `check_result`                | Publish only                   | —              | Required for Dependabot or dependency submission. Pass the check output from this run and attempt.                                                                                 |
+| `github_token`                | For a GitHub API call          | —              | Contents write for publication, plus pull requests write for native updates.                                                                                                       |
 | `dependabot_directory`        | No                             | `/`            | Directory covered by the Swift entry.                                                                                                                                              |
 | `dependabot_target_branch`    | No                             | Default branch | Match the entry's target branch.                                                                                                                                                   |
 | `dependabot_wait_seconds`     | No                             | `0`            | Poll for up to 600 seconds. Zero returns the first response.                                                                                                                       |
@@ -384,15 +454,19 @@ Project paths, lockfiles, shared schemes, and report destinations must use ordin
 
 ## Outputs
 
-| Output                | Description                                                                                                |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `requirementsChanged` | In update mode, `'true'` if any project declaration changed, otherwise `'false'`.                          |
-| `dependenciesChanged` | `'true'` for added, removed or changed pins in update mode. Always `'false'` outside update mode.          |
-| `updatesAvailable`    | `'true'`, `'false'` or `'unknown'` for newer stable tags (check and publish modes)                         |
-| `checkComplete`       | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check and publish modes) |
-| `summary`             | Changes, release check results, package count or publication summary depending on mode                     |
-| `html_report_path`    | Path to the generated HTML report (only set when `html_report_path` input is provided)                     |
-| `sbom_path`           | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                         |
+| Output                    | Description                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `requirementsChanged`     | In update mode, `'true'` if any project declaration changed, otherwise `'false'`.                          |
+| `native_proposal_path`    | Path to the exported proposal, when requested.                                                             |
+| `native_proposal_sha256`  | SHA-256 digest of the exported proposal.                                                                   |
+| `native_pull_request`     | Number of the created or updated PR.                                                                       |
+| `native_pull_request_url` | URL of the created or updated PR.                                                                          |
+| `dependenciesChanged`     | `'true'` for added, removed or changed pins in update mode. Always `'false'` outside update mode.          |
+| `updatesAvailable`        | `'true'`, `'false'` or `'unknown'` for newer stable tags (check and publish modes)                         |
+| `checkComplete`           | `'true'` if the action compared every pin with a stable tag, otherwise `'false'` (check and publish modes) |
+| `summary`                 | Changes, release check results, package count or publication summary depending on mode                     |
+| `html_report_path`        | Path to the generated HTML report (only set when `html_report_path` input is provided)                     |
+| `sbom_path`               | Path to the generated CycloneDX SBOM (only set when `sbom_path` input is provided)                         |
 
 ### Publication outputs
 

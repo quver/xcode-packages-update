@@ -1068,14 +1068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path14 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path15 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path14 && path14[0] !== "/") {
-          path14 = `/${path14}`;
+        if (path15 && path15[0] !== "/") {
+          path15 = `/${path15}`;
         }
-        return new URL(`${origin}${path14}`);
+        return new URL(`${origin}${path15}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -1526,39 +1526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path14, origin }
+          request: { method, path: path15, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path14);
+        debuglog("sending request to %s %s/%s", method, origin, path15);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path14, origin },
+          request: { method, path: path15, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path14,
+          path15,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path14, origin }
+          request: { method, path: path15, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path14);
+        debuglog("trailers received from %s %s/%s", method, origin, path15);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path14, origin },
+          request: { method, path: path15, origin },
           error: error2
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path14,
+          path15,
           error2.message
         );
       });
@@ -1607,9 +1607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path14, origin }
+            request: { method, path: path15, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path14);
+          debuglog("sending request to %s %s/%s", method, origin, path15);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -1672,7 +1672,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path14,
+        path: path15,
         method,
         body,
         headers,
@@ -1687,11 +1687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path14 !== "string") {
+        if (typeof path15 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path14[0] !== "/" && !(path14.startsWith("http://") || path14.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path15[0] !== "/" && !(path15.startsWith("http://") || path15.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path14)) {
+        } else if (invalidPathRegex.test(path15)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -1757,7 +1757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path14, query) : path14;
+        this.path = query ? buildURL(path15, query) : path15;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -6462,7 +6462,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request2) {
-      const { method, path: path14, host, upgrade, blocking, reset } = request2;
+      const { method, path: path15, host, upgrade, blocking, reset } = request2;
       let { body, headers, contentLength } = request2;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -6543,7 +6543,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path14} HTTP/1.1\r
+      let header = `${method} ${path15} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -7072,7 +7072,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request2) {
       const session = client[kHTTP2Session];
-      const { method, path: path14, host, upgrade, expectContinue, signal, headers: reqHeaders } = request2;
+      const { method, path: path15, host, upgrade, expectContinue, signal, headers: reqHeaders } = request2;
       let { body } = request2;
       if (upgrade) {
         util.errorRequest(client, request2, new Error("Upgrade not supported for H2"));
@@ -7169,7 +7169,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path14;
+      headers[HTTP2_HEADER_PATH] = path15;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -7522,10 +7522,10 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path14 = search ? `${pathname}${search}` : pathname;
+        const path15 = search ? `${pathname}${search}` : pathname;
         const crossOrigin = !this.opts.origin || new URL(this.opts.origin).origin !== origin;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, crossOrigin);
-        this.opts.path = path14;
+        this.opts.path = path15;
         if (crossOrigin && this.opts.servername != null) {
           this.opts.servername = null;
         }
@@ -8767,10 +8767,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path14 = "/",
+          path: path15 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path14;
+        opts.path = origin + path15;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -10752,20 +10752,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path14) {
-      if (typeof path14 !== "string") {
-        return path14;
+    function safeUrl(path15) {
+      if (typeof path15 !== "string") {
+        return path15;
       }
-      const pathSegments = path14.split("?");
+      const pathSegments = path15.split("?");
       if (pathSegments.length !== 2) {
-        return path14;
+        return path15;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path14, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path14);
+    function matchKey(mockDispatch2, { path: path15, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path15);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -10787,7 +10787,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path14 }) => matchValue(safeUrl(path14), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path15 }) => matchValue(safeUrl(path15), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -10825,9 +10825,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path14, method, body, headers, query } = opts;
+      const { path: path15, method, body, headers, query } = opts;
       return {
-        path: path14,
+        path: path15,
         method,
         body,
         headers,
@@ -11290,10 +11290,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path14, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path15, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path14,
+            Path: path15,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -16181,9 +16181,9 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path14) {
-      for (let i = 0; i < path14.length; ++i) {
-        const code = path14.charCodeAt(i);
+    function validateCookiePath(path15) {
+      for (let i = 0; i < path15.length; ++i) {
+        const code = path15.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
         code > 126 || // exclude DEL and non-ascii
         code === 59) {
@@ -17267,8 +17267,8 @@ var require_connection = __commonJS({
             return;
           }
           const secWSAccept = response.headersList.get("Sec-WebSocket-Accept");
-          const digest = crypto2.createHash("sha1").update(keyValue + uid).digest("base64");
-          if (secWSAccept !== digest) {
+          const digest2 = crypto2.createHash("sha1").update(keyValue + uid).digest("base64");
+          if (secWSAccept !== digest2) {
             failWebsocketConnection(ws, "Incorrect hash received in Sec-WebSocket-Accept header.");
             return;
           }
@@ -19115,11 +19115,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path14 = opts.path;
+          let path15 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path14 = `/${path14}`;
+            path15 = `/${path15}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path14);
+          url = new URL(util.parseOrigin(url).origin + path15);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -20587,6 +20587,11 @@ function parsePackages(content) {
   }
   return packages;
 }
+function pinChangeNote(pin) {
+  if (pin.status !== "updated" || pin.before.version !== pin.after.version) return "";
+  const fields = pin.reasons.map((field) => field === "kind" ? "source kind" : field);
+  return " (" + fields.join(" and ") + " changed)";
+}
 function sameRepository(before, after) {
   if (before === after) return true;
   const [plain, suffixed] = before.length < after.length ? [before, after] : [after, before];
@@ -20685,15 +20690,15 @@ function prepareLockfile(root, lockfile, scratchBase, runnerTemp) {
   const original = statIfPresent(lockfile);
   const before = original ? getPackagesWithInfo(lockfile) : /* @__PURE__ */ new Map();
   const scratch = createScratchDirectory(root, scratchBase || ".spm-tmp");
-  const snapshot = original ? createSavedDirectory(SNAPSHOT, runnerTemp || import_os3.default.tmpdir(), "xcode-packages-snapshot") : void 0;
-  if (snapshot) {
+  const snapshot2 = original ? createSavedDirectory(SNAPSHOT, runnerTemp || import_os3.default.tmpdir(), "xcode-packages-snapshot") : void 0;
+  if (snapshot2) {
     saveState(WORKSPACE, root);
     saveState(LOCKFILE, lockfile);
-    import_fs4.default.renameSync(safePath(root, lockfile, "file"), snapshotFile(snapshot.directory));
+    import_fs4.default.renameSync(safePath(root, lockfile, "file"), snapshotFile(snapshot2.directory));
   }
   function finishResolution() {
     removeOwnedDirectory(scratch);
-    if (snapshot) removeOwnedDirectory(snapshot);
+    if (snapshot2) removeOwnedDirectory(snapshot2);
   }
   return { before, scratch, finishResolution };
 }
@@ -20701,8 +20706,8 @@ function fileIdentity(file) {
   const { dev, ino } = import_fs4.default.lstatSync(file);
   return dev + ":" + ino;
 }
-function restoreChanges(snapshot, root, files) {
-  const directory = existingOwnedDirectory(snapshot);
+function restoreChanges(snapshot2, root, files) {
+  const directory = existingOwnedDirectory(snapshot2);
   if (!directory) return;
   let conflict = false;
   for (const [index, file] of files.entries()) {
@@ -20719,24 +20724,24 @@ function restoreChanges(snapshot, root, files) {
     }
   }
   if (conflict) throw new Error(`Concurrent edits or recovery failure. Original files retained in ${directory}.`);
-  removeOwnedDirectory(snapshot);
+  removeOwnedDirectory(snapshot2);
 }
 function applyRequirementChanges(root, temp, changes) {
-  const snapshot = createSavedDirectory(CHANGES, temp, "xcode-packages-changes");
+  const snapshot2 = createSavedDirectory(CHANGES, temp, "xcode-packages-changes");
   const files = [...changes.keys()];
   try {
     for (const [index, file] of files.entries()) {
       const { original, replacement } = changes.get(file);
-      import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, index + ".before"), original, { flag: "wx" });
+      import_fs4.default.writeFileSync(import_path4.default.join(snapshot2.directory, index + ".before"), original, { flag: "wx" });
       if (!original.equals(replacement))
-        import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, index + ".after"), replacement, { flag: "wx" });
+        import_fs4.default.writeFileSync(import_path4.default.join(snapshot2.directory, index + ".after"), replacement, { flag: "wx" });
     }
     const manifest = JSON.stringify(files);
-    import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, "files.json"), manifest, { flag: "wx" });
+    import_fs4.default.writeFileSync(import_path4.default.join(snapshot2.directory, "files.json"), manifest, { flag: "wx" });
     saveState(WORKSPACE, root);
     saveState(FILES, manifest);
   } catch (error2) {
-    removeOwnedDirectory(snapshot);
+    removeOwnedDirectory(snapshot2);
     throw error2;
   }
   try {
@@ -20744,7 +20749,7 @@ function applyRequirementChanges(root, temp, changes) {
       const { original, replacement } = changes.get(file);
       if (original.equals(replacement)) continue;
       replaceFile(root, file, replacement, original, (temporary) => {
-        import_fs4.default.writeFileSync(import_path4.default.join(snapshot.directory, index + ".owner"), fileIdentity(temporary), {
+        import_fs4.default.writeFileSync(import_path4.default.join(snapshot2.directory, index + ".owner"), fileIdentity(temporary), {
           flag: "wx"
         });
       });
@@ -20754,10 +20759,10 @@ function applyRequirementChanges(root, temp, changes) {
         throw new Error("A file changed while applying the update.");
     }
   } catch (error2) {
-    restoreChanges(snapshot, root, files);
+    restoreChanges(snapshot2, root, files);
     throw error2;
   }
-  removeOwnedDirectory(snapshot);
+  removeOwnedDirectory(snapshot2);
 }
 
 // src/project-paths.ts
@@ -20792,6 +20797,14 @@ function inspectWorkspace(root, workspace, scheme) {
     if (scheme !== void 0) throw error2;
     return { projects: [], complete: false, schemeFound: false };
   }
+  return workspaceReferences(
+    workspace,
+    contents,
+    (target) => safePath(root, target, "directory"),
+    scheme === void 0 ? void 0 : (project) => hasSharedScheme(root, project, scheme)
+  );
+}
+function workspaceReferences(workspace, contents, resolve2, hasScheme) {
   const workspaceDir = import_path5.default.dirname(workspace);
   const groups = [workspaceDir];
   const projects = /* @__PURE__ */ new Set();
@@ -20826,12 +20839,12 @@ function inspectWorkspace(root, workspace, scheme) {
     const reportable = references++ < MAX_PROJECT_REFERENCES;
     if (!reportable) {
       complete = false;
-      if (scheme === void 0 || schemeFound) break;
+      if (!hasScheme || schemeFound) break;
     }
     try {
-      const project = safePath(root, target, "directory");
+      const project = resolve2(target);
       if (reportable) projects.add(project);
-      if (scheme !== void 0 && !schemeFound) schemeFound = hasSharedScheme(root, project, scheme);
+      if (hasScheme && !schemeFound) schemeFound = hasScheme(project);
     } catch {
       complete = false;
     }
@@ -21895,8 +21908,12 @@ function generateSbom(afterInfo, devPackages = /* @__PURE__ */ new Set()) {
   return JSON.stringify(sbom, null, 2);
 }
 
-// src/publish.ts
-var import_node_fs2 = __toESM(require("node:fs"), 1);
+// src/native-proposal.ts
+var import_node_crypto = require("node:crypto");
+var import_node_path4 = __toESM(require("node:path"), 1);
+
+// src/dependency-submission.ts
+var import_node_path3 = __toESM(require("node:path"), 1);
 
 // src/github.ts
 function validateCredentials({ repository, token }) {
@@ -21906,9 +21923,9 @@ function validateCredentials({ repository, token }) {
 function isId(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
-function githubRequest({ repository, token }, resource, signal, body, accept = "application/vnd.github+json") {
+function githubRequest({ repository, token }, resource, signal, body, accept = "application/vnd.github+json", method = body === void 0 ? "GET" : "POST") {
   return fetch(`https://api.github.com/repos/${repository}/${resource}`, {
-    method: body === void 0 ? "GET" : "POST",
+    method,
     redirect: "error",
     signal,
     headers: {
@@ -21921,6 +21938,407 @@ function githubRequest({ repository, token }, resource, signal, body, accept = "
     body: JSON.stringify(body)
   });
 }
+async function readBody(response, limit, preserveBom = false) {
+  if (!response.body) throw new Error();
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBom });
+  let text2 = "";
+  for await (const chunk of response.body) {
+    limit -= chunk.byteLength;
+    if (limit < 0) throw new Error();
+    text2 += decoder.decode(chunk, { stream: true });
+  }
+  return text2 + decoder.decode();
+}
+async function nativeRequest(credentials, resource, { method = "GET", body, allow, rawBytes } = {}) {
+  let response;
+  try {
+    const accept = rawBytes === void 0 ? void 0 : "application/vnd.github.raw+json";
+    response = await githubRequest(credentials, resource, AbortSignal.timeout(15e3), body, accept, method);
+    if (response.status === (method === "POST" ? 201 : 200)) {
+      const text2 = await readBody(response, rawBytes ?? 8 * 1024 * 1024, rawBytes !== void 0);
+      return rawBytes === void 0 ? JSON.parse(text2) : text2;
+    }
+    await response.body?.cancel();
+  } catch {
+    throw new Error("GitHub did not return a readable response within the native update request limits.");
+  }
+  if (allow?.includes(response.status)) return;
+  const hint = response.status === 403 ? " Grant contents: write and pull-requests: write. For GITHUB_TOKEN enable \u201CAllow GitHub Actions to create and approve pull requests\u201D." : "";
+  throw new Error("Native update request failed (HTTP " + response.status + ")." + hint);
+}
+
+// src/dependency-submission.ts
+var DETECTOR = {
+  name: "xcode-packages-update",
+  version: version2,
+  url: "https://github.com/quver/xcode-packages-update"
+};
+function manifestPath({ project, workspace }, operation = "Dependency submission") {
+  if (Boolean(project) === Boolean(workspace)) {
+    throw new Error(operation + " requires exactly one project_file or workspace_file.");
+  }
+  const input = project || workspace;
+  if (hasControlCharacters(input) || input.includes("\\") || import_node_path3.default.posix.isAbsolute(input) || /^[a-z]:/i.test(input) || /(?:^|\/)(?:\.\.|\.git)(?:\/|$)/i.test(input) || import_node_path3.default.posix.extname(input) !== (workspace ? ".xcworkspace" : ".xcodeproj")) {
+    throw new Error(operation + " requires a repository-relative Xcode project or workspace path.");
+  }
+  return lockfilePath(input, Boolean(workspace));
+}
+async function request(options, resource, snapshot2) {
+  const { operation, status, limit, accept } = snapshot2 ? { operation: "submit the dependency snapshot", status: 201, limit: 64 * 1024, accept: void 0 } : {
+    operation: "read the committed Package.resolved",
+    status: 200,
+    limit: MAX_LOCKFILE_BYTES,
+    accept: "application/vnd.github.raw+json"
+  };
+  const signal = AbortSignal.timeout(15e3);
+  let response;
+  try {
+    response = await githubRequest(options, resource, signal, snapshot2, accept);
+    if (response.status === status) return await readBody(response, limit);
+    await response.body?.cancel();
+  } catch {
+    throw new Error(`Could not ${operation}. GitHub did not return a readable response within the request limits.`);
+  }
+  throw new Error(`Could not ${operation} (HTTP ${response.status}).`);
+}
+var RELEASE = /^\d+\.\d+\.\d+(?:-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i;
+function resolvedPackages(content) {
+  if (!parseProject(content, "xcproj")) throw new Error("The committed Package.resolved is invalid or ambiguous.");
+  const packages = parsePackages(content);
+  const resolved = /* @__PURE__ */ new Map();
+  for (const pin of packages.values()) {
+    const source = parseRepositoryUrl(pin.url);
+    const release = pin.state?.version;
+    const coordinate = swiftCoordinates(source, release);
+    if (pin.kind !== "remoteSourceControl" || !coordinate || !release || !RELEASE.test(release) || pin.state?.branch || source?.password || source?.username && source.protocol !== "ssh:") {
+      throw new Error("Each committed pin must have a versioned Swift PURL. No snapshot was submitted.");
+    }
+    const name = `${coordinate.group}/${coordinate.name}`;
+    const key = name.startsWith("github.com/") ? name.toLowerCase() : name;
+    if (resolved.has(key)) throw new Error("Ambiguous Swift package coordinates. No snapshot was submitted.");
+    resolved.set(key, { package_url: coordinate.purl });
+  }
+  return Object.fromEntries(resolved);
+}
+async function submitDependencies(options) {
+  validateCredentials(options);
+  const { sha, ref, runId } = options;
+  if (!/^[\da-f]{40}(?:[\da-f]{24})?$/.test(sha)) throw new Error("Expected a full GitHub commit SHA.");
+  const name = manifestPath(options);
+  const encoded = name.split("/").map(encodeURIComponent).join("/");
+  const content = await request(options, `contents/${encoded}?ref=${sha}`);
+  const resolved = resolvedPackages(content);
+  const response = await request(options, "dependency-graph/snapshots", {
+    version: 0,
+    sha,
+    ref,
+    scanned: (/* @__PURE__ */ new Date()).toISOString(),
+    detector: DETECTOR,
+    job: { id: runId, correlator: `${DETECTOR.name}:${name}` },
+    manifests: { [name]: { name, file: { source_location: name }, resolved } }
+  });
+  let result;
+  try {
+    result = JSON.parse(response);
+  } catch {
+    throw new Error("GitHub returned an unreadable dependency snapshot confirmation.");
+  }
+  if (!isId(result?.id) || result.result !== "SUCCESS") {
+    throw new Error("GitHub did not confirm a successful dependency snapshot.");
+  }
+  return result.id;
+}
+
+// src/github-files.ts
+function checkedSha(value) {
+  if (typeof value !== "string" || !/^[\da-f]{40}$/.test(value)) throw new Error("Expected a full GitHub SHA.");
+  return value;
+}
+async function readCommit(credentials, sha) {
+  const commit = await nativeRequest(credentials, "git/commits/" + checkedSha(sha));
+  if (commit?.sha !== sha) throw new Error("GitHub returned a different commit.");
+  checkedSha(commit.tree?.sha);
+  return commit;
+}
+async function readGitHubFiles(credentials, sha, paths) {
+  validateCredentials(credentials);
+  const requested = new Set(paths);
+  if (!paths.length || paths.length > 64 || requested.size !== paths.length) {
+    throw new Error("Expected 1 to 64 distinct committed files.");
+  }
+  const { tree } = await readCommit(credentials, sha);
+  const listing = await nativeRequest(
+    credentials,
+    "git/trees/" + tree.sha + "?recursive=1"
+  );
+  if (listing?.sha !== tree.sha || listing.truncated !== false || !Array.isArray(listing.tree)) {
+    throw new Error("GitHub did not return the complete tree for the base commit.");
+  }
+  const entries = listing.tree.filter((entry) => requested.has(entry?.path));
+  let budget = 32 * 1024 * 1024;
+  for (const entry of entries) {
+    checkedSha(entry.sha);
+    if (!requested.delete(entry.path) || entry.type !== "blob" || entry.mode !== "100644") {
+      throw new Error("Only regular, non-executable files may be updated.");
+    }
+    if (!Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > Math.min(budget, MAX_LOCKFILE_BYTES)) {
+      throw new Error("Committed files exceed the native update size limits.");
+    }
+    budget -= entry.size;
+  }
+  if (requested.size) throw new Error("A required file is missing at the base commit.");
+  const result = /* @__PURE__ */ new Map();
+  for (const { path: path15, sha: sha2, size } of entries) {
+    const content = await nativeRequest(credentials, "git/blobs/" + sha2, { rawBytes: size });
+    if (content === void 0 || Buffer.byteLength(content) !== size) {
+      throw new Error("GitHub returned incomplete file contents.");
+    }
+    result.set(path15, content);
+  }
+  return { baseTree: tree.sha, files: result };
+}
+
+// src/requirement-update.ts
+function stablePin(pin) {
+  return stableVersion(pin.state?.version ?? "");
+}
+function assertNoDowngrade(before, after) {
+  for (const [identity, proposed] of after) {
+    const previous = before.get(identity);
+    if (!previous) continue;
+    const current = stablePin(previous);
+    const next = stablePin(proposed);
+    if (current && (!next || proposed.state?.branch || isNewer(current, next)))
+      throw new Error("A stable package would be downgraded or replaced by an unstable pin.");
+  }
+}
+function applyEdits(original, edits) {
+  let cursor = 0;
+  const pieces = [];
+  for (const { span, version: version3 } of edits.sort((a, b) => a.span.start - b.span.start)) {
+    pieces.push(original.slice(cursor, span.start), version3);
+    cursor = span.end;
+  }
+  return pieces.join("") + original.slice(cursor);
+}
+function requirementPlan(strategy, projects, before, ignored) {
+  const scan = scanProjectContents(projects);
+  const { requirements, sources } = classifyHtmlPackages(before, scan);
+  if (!requirements) throw new Error("Incomplete or ambiguous project requirements.");
+  const eligible = /* @__PURE__ */ new Map();
+  const filters = /* @__PURE__ */ new Map();
+  for (const [identity, rules] of requirements) {
+    if (ignored?.has(identity)) continue;
+    const pin = before.get(identity);
+    const plan = planVersion(pin, rules, strategy, true);
+    if (typeof plan === "string") continue;
+    eligible.set(identity, pin);
+    if ("accept" in plan) filters.set(identity, plan);
+  }
+  function edits(after, describe) {
+    assertNoDowngrade(before, after);
+    const resolved = classifyHtmlPackages(after, scan);
+    for (const source of scan.direct) {
+      if (resolved.sources.get(source) !== sources.get(source))
+        throw new Error("A direct dependency is missing, ambiguous or changed identity.");
+    }
+    const targets = /* @__PURE__ */ new Map();
+    for (const [identity, pin] of eligible) {
+      const next = after.get(identity);
+      if (next.kind !== pin.kind) throw new Error("A direct dependency changed source kind.");
+      const candidate = stablePin(next);
+      const filter = filters.get(identity);
+      if (filter) {
+        if (!isNewer(candidate, stablePin(pin))) continue;
+        if (!filter.accept(candidate))
+          throw new Error("Xcode resolved a version outside update_strategy or the explicit range.");
+      } else {
+        planVersion(next, requirements.get(identity), strategy, true);
+      }
+      targets.set(identity, candidate);
+    }
+    const changes = /* @__PURE__ */ new Map();
+    for (const { file, source, requirement: requirement2 } of scan.declarations) {
+      const identity = sources.get(source);
+      const target = targets.get(identity);
+      const rule = requirement2;
+      if (!target || "value" in rule) continue;
+      const span = rule.kind === "exactVersion" ? rule.version : rule.minimum;
+      if (!isNewer(target, declaredVersion(span.value))) continue;
+      const replacements = changes.get(file) ?? [];
+      const version3 = target.join(".");
+      replacements.push({ span, version: version3 });
+      describe?.(identity, span.value, version3);
+      changes.set(file, replacements);
+    }
+    return new Map([...changes].map(([file, changes2]) => [file, applyEdits(projects.get(file), changes2)]));
+  }
+  async function propose(policy) {
+    const { packages } = await checkPackageUpdates(eligible, filters, policy);
+    const proposed = new Map(before);
+    for (const [identity, result] of packages) {
+      if (result.status === "skipped")
+        throw new Error("Cannot select a stable requirement update: " + result.reason);
+      const version3 = result.candidate;
+      if (version3) proposed.set(identity, { ...before.get(identity), version: version3, state: { version: version3 } });
+    }
+    return edits(proposed);
+  }
+  return { edits, propose };
+}
+function planRequirementEdits(strategy, projects, before, after, ignored, describe) {
+  return requirementPlan(strategy, projects, before, ignored).edits(after, describe);
+}
+
+// src/native-proposal.ts
+var MAX_ARTIFACT_BYTES = 2 * MAX_LOCKFILE_BYTES;
+var digest = (data) => (0, import_node_crypto.createHash)("sha256").update(data).digest("hex");
+function selection() {
+  const project = getInput("project_file");
+  const workspace = getInput("workspace_file");
+  const lockfile = manifestPath({ project, workspace }, "Native publication");
+  const container = import_node_path4.default.normalize(project || workspace);
+  const strategy = previewStrategy("update", getInput("update_strategy"));
+  const scheme = workspace ? getInput("scheme") : "";
+  if (workspace && (!scheme || hasControlCharacters(scheme) || /[/\\]/.test(scheme))) {
+    throw new Error("Native publication requires the same shared workspace scheme.");
+  }
+  return { lockfile, container, strategy, scheme };
+}
+function snapshot(lock, metadata, edits) {
+  return digest(
+    JSON.stringify([
+      digest(lock),
+      ...Array.from(metadata, ([name, text2]) => [name, digest(edits.get(name) ?? text2)])
+    ])
+  );
+}
+function nativeArtifact(root, validated, context2) {
+  const { lockfile, scheme, strategy } = selection();
+  const relative2 = (files) => new Map(Array.from(files, ([name, text2]) => [import_node_path4.default.relative(root, name), text2]));
+  const metadata = relative2(validated.metadata);
+  const content = JSON.stringify({
+    version: 1,
+    context: context2,
+    lockfile,
+    scheme,
+    strategy,
+    metadata: [...metadata.keys()],
+    base: snapshot(validated.original, metadata, /* @__PURE__ */ new Map()),
+    validated: snapshot(validated.lock, metadata, relative2(validated.projects)),
+    resolved: validated.lock.toString("utf8")
+  });
+  if (Buffer.byteLength(content) > MAX_ARTIFACT_BYTES) throw new Error("Native proposal exceeds the size limit.");
+  return { content, sha256: digest(content) };
+}
+function readArtifact({ repository, sha, ref, runId, attempt }, selected) {
+  const file = import_node_path4.default.resolve(getInput("native_proposal_path"));
+  const temp = process.env.RUNNER_TEMP;
+  const root = temp && isInside(temp, file) ? temp : process.cwd();
+  const content = readRegularText(safePath(root, file, "file"), MAX_ARTIFACT_BYTES, true);
+  if (digest(content) !== getInput("native_proposal_sha256")) {
+    throw new Error("Pass native_proposal_sha256 directly from the trusted update job.");
+  }
+  let data;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    throw new Error("Invalid native proposal JSON.");
+  }
+  const { lockfile, scheme, strategy } = selected;
+  if (data?.version !== 1 || !Object.entries({ repository, sha, ref, runId, attempt }).every(
+    ([key, value]) => data.context?.[key] === value
+  ) || data.lockfile !== lockfile || data.scheme !== scheme || data.strategy !== strategy) {
+    throw new Error("Native proposal does not match this workflow run, selection or strategy.");
+  }
+  const metadata = data.metadata;
+  const resolved = data.resolved;
+  if (!Array.isArray(metadata) || metadata.length !== new Set(metadata).size || metadata.some(
+    (file2) => typeof file2 !== "string" || hasControlCharacters(file2) || file2.includes("\\") || file2.split("/").some((part) => !part || /^(?:\.{1,2}|\.git)$/i.test(part)) || !/(?:\.xcodeproj\/project\.(?:pbxproj|xcproj)|\.xcworkspace\/contents\.xcworkspacedata|\/xcshareddata\/xcschemes\/[^/]+\.xcscheme)$/.test(
+      file2
+    )
+  ) || typeof resolved !== "string" || Buffer.byteLength(resolved) > MAX_LOCKFILE_BYTES || !parseProject(resolved, "xcproj")) {
+    throw new Error("Native proposal contains invalid metadata paths or an ambiguous lockfile.");
+  }
+  return { metadata, resolved, base: data.base, validated: data.validated };
+}
+function selectedProjects({ container, scheme }, metadata) {
+  let projects = [container];
+  const remaining = new Set(metadata.keys());
+  if (scheme) {
+    const workspace = import_node_path4.default.join(container, "contents.xcworkspacedata");
+    remaining.delete(workspace);
+    const root = "/repository";
+    const refs = workspaceReferences(import_node_path4.default.join(root, container), metadata.get(workspace) ?? "", (target) => target);
+    if (!refs.complete || refs.unsupportedReferences || !refs.projects.length) {
+      throw new Error("Cannot verify all projects in the committed workspace.");
+    }
+    projects = refs.projects.map((project) => import_node_path4.default.relative(root, project));
+    let shared = false;
+    for (const owner of [container, ...projects]) {
+      if (remaining.delete(import_node_path4.default.join(owner, "xcshareddata", "xcschemes", scheme + ".xcscheme"))) shared = true;
+    }
+    if (!shared) throw new Error("Missing committed shared scheme.");
+  }
+  const files = /* @__PURE__ */ new Map();
+  for (const project of projects) {
+    const name = ["project.pbxproj", "project.xcproj"].map((file) => import_node_path4.default.join(project, file)).find((file) => remaining.delete(file));
+    if (!name) throw new Error("Missing committed Xcode project.");
+    files.set(name, metadata.get(name));
+  }
+  if (remaining.size) throw new Error("Native proposal includes files outside the selected projects.");
+  return files;
+}
+async function verifyNativeProposal(context2) {
+  const selected = selection();
+  const { lockfile, strategy } = selected;
+  const artifact = readArtifact(context2, selected);
+  const { baseTree, files: committed } = await readGitHubFiles(context2, context2.sha, [
+    lockfile,
+    ...artifact.metadata
+  ]);
+  const original = committed.get(lockfile);
+  const metadata = new Map(artifact.metadata.map((name) => [name, committed.get(name)]));
+  if (snapshot(original, metadata, /* @__PURE__ */ new Map()) !== artifact.base || !parseProject(original, "xcproj")) {
+    throw new Error("The checkout used for the native update differs from the committed base.");
+  }
+  const projects = selectedProjects(selected, metadata);
+  const before = parsePackages(original.replace(/^\uFEFF/, ""));
+  const after = parsePackages(artifact.resolved.replace(/^\uFEFF/, ""));
+  const diff = comparePackages(before, after);
+  const policy = readUpdatePolicy();
+  assertUpdatePolicy(policy, diff);
+  const lines = /* @__PURE__ */ new Set();
+  for (const [identity, pin] of diff.packages) {
+    if (pin.status !== "unchanged") {
+      lines.add(
+        identity + ": " + (pin.before?.version ?? "added") + " \u2192 " + (pin.after?.version ?? "removed") + pinChangeNote(pin)
+      );
+    }
+  }
+  const edits = strategy ? planRequirementEdits(
+    strategy,
+    projects,
+    before,
+    after,
+    policy?.ignored,
+    (name, from, to) => lines.add(name + " requirement: " + from + " \u2192 " + to)
+  ) : /* @__PURE__ */ new Map();
+  const resolved = diff.changeCount ? artifact.resolved : original;
+  if (snapshot(resolved, metadata, edits) !== artifact.validated) {
+    throw new Error("The proposed files do not match the result validated by Xcode.");
+  }
+  if (diff.changeCount) edits.set(lockfile, resolved);
+  return {
+    baseTree,
+    lockfile,
+    files: Array.from(edits, ([path15, content]) => ({ path: path15, content })),
+    summary: [...lines].join("\n")
+  };
+}
+
+// src/publish.ts
+var import_node_fs2 = __toESM(require("node:fs"), 1);
 
 // src/dependabot.ts
 var REQUEST_TIMEOUT_MS = 15e3;
@@ -22022,98 +22440,128 @@ async function triggerDependabotUpdate(options) {
   return job;
 }
 
-// src/dependency-submission.ts
-var import_node_path3 = __toESM(require("node:path"), 1);
-var DETECTOR = {
-  name: "xcode-packages-update",
-  version: version2,
-  url: "https://github.com/quver/xcode-packages-update"
-};
-function manifestPath({ project, workspace }) {
-  if (Boolean(project) === Boolean(workspace)) {
-    throw new Error("Dependency submission requires exactly one project_file or workspace_file.");
+// src/native-pull-request.ts
+var import_node_crypto2 = require("node:crypto");
+var TITLE = "chore(deps): update Swift packages";
+var CONFLICT = [409, 422];
+async function branchTip(update, name) {
+  const path15 = name.split("/").map(encodeURIComponent).join("/");
+  const ref = await nativeRequest(update, `git/ref/heads/${path15}`, { allow: [404] });
+  if (ref === void 0) return;
+  if (ref?.ref !== "refs/heads/" + name || ref.object?.type !== "commit") {
+    throw new Error("GitHub returned an unexpected branch reference.");
   }
-  const input = project || workspace;
-  if (hasControlCharacters(input) || input.includes("\\") || import_node_path3.default.posix.isAbsolute(input) || /^[a-z]:/i.test(input) || /(?:^|\/)(?:\.\.|\.git)(?:\/|$)/i.test(input) || import_node_path3.default.posix.extname(input) !== (workspace ? ".xcworkspace" : ".xcodeproj")) {
-    throw new Error("Dependency submission requires a repository-relative Xcode project or workspace path.");
-  }
-  return lockfilePath(input, Boolean(workspace));
+  return checkedSha(ref.object.sha);
 }
-async function readBody(response, limit) {
-  if (!response.body) throw new Error();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let text2 = "";
-  for await (const chunk of response.body) {
-    limit -= chunk.byteLength;
-    if (limit < 0) throw new Error();
-    text2 += decoder.decode(chunk, { stream: true });
-  }
-  return text2 + decoder.decode();
+async function requireCurrentBase(update) {
+  if (await branchTip(update, update.base) !== update.sha)
+    throw new Error("The base branch changed. Run the update again on the latest commit.");
 }
-async function request(options, resource, snapshot) {
-  const { operation, status, limit, accept } = snapshot ? { operation: "submit the dependency snapshot", status: 201, limit: 64 * 1024, accept: void 0 } : {
-    operation: "read the committed Package.resolved",
-    status: 200,
-    limit: MAX_LOCKFILE_BYTES,
-    accept: "application/vnd.github.raw+json"
-  };
-  const signal = AbortSignal.timeout(15e3);
-  let response;
-  try {
-    response = await githubRequest(options, resource, signal, snapshot, accept);
-    if (response.status === status) return await readBody(response, limit);
-    await response.body?.cancel();
-  } catch {
-    throw new Error(`Could not ${operation}. GitHub did not return a readable response within the request limits.`);
+function managedCommit(update, commit) {
+  if (commit.message !== update.message || commit.verification?.verified !== true || !/\[bot\]@users\.noreply\.github\.com$/.test(commit.author?.email) || commit.committer?.email !== "noreply@github.com" && commit.committer?.email !== commit.author.email) {
+    throw new Error("Refusing to modify a branch without a verified update bot commit.");
   }
-  throw new Error(`Could not ${operation} (HTTP ${response.status}).`);
+  return commit;
 }
-var RELEASE = /^\d+\.\d+\.\d+(?:-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i;
-function resolvedPackages(content) {
-  if (!parseProject(content, "xcproj")) throw new Error("The committed Package.resolved is invalid or ambiguous.");
-  const packages = parsePackages(content);
-  const resolved = /* @__PURE__ */ new Map();
-  for (const pin of packages.values()) {
-    const source = parseRepositoryUrl(pin.url);
-    const release = pin.state?.version;
-    const coordinate = swiftCoordinates(source, release);
-    if (pin.kind !== "remoteSourceControl" || !coordinate || !release || !RELEASE.test(release) || pin.state?.branch || source?.password || source?.username && source.protocol !== "ssh:") {
-      throw new Error("Each committed pin must have a versioned Swift PURL. No snapshot was submitted.");
-    }
-    const name = `${coordinate.group}/${coordinate.name}`;
-    const key = name.startsWith("github.com/") ? name.toLowerCase() : name;
-    if (resolved.has(key)) throw new Error("Ambiguous Swift package coordinates. No snapshot was submitted.");
-    resolved.set(key, { package_url: coordinate.purl });
-  }
-  return Object.fromEntries(resolved);
+async function managedHead(update) {
+  const sha = await branchTip(update, update.branch);
+  if (sha) return managedCommit(update, await readCommit(update, sha));
 }
-async function submitDependencies(options) {
-  validateCredentials(options);
-  const { sha, ref, runId } = options;
-  if (!/^[\da-f]{40}(?:[\da-f]{24})?$/.test(sha)) throw new Error("Expected a full GitHub commit SHA.");
-  const name = manifestPath(options);
-  const encoded = name.split("/").map(encodeURIComponent).join("/");
-  const content = await request(options, `contents/${encoded}?ref=${sha}`);
-  const resolved = resolvedPackages(content);
-  const response = await request(options, "dependency-graph/snapshots", {
-    version: 0,
-    sha,
-    ref,
-    scanned: (/* @__PURE__ */ new Date()).toISOString(),
-    detector: DETECTOR,
-    job: { id: runId, correlator: `${DETECTOR.name}:${name}` },
-    manifests: { [name]: { name, file: { source_location: name }, resolved } }
+async function updateBranch(update, previous, tree) {
+  const matches = (commit2) => commit2.tree.sha === tree && commit2.parents.some((parent) => parent.sha === update.sha);
+  const parents = previous ? [previous.sha, update.sha] : [update.sha];
+  const commit = await nativeRequest(update, "git/commits", {
+    method: "POST",
+    body: { message: update.message, tree, parents }
   });
-  let result;
-  try {
-    result = JSON.parse(response);
-  } catch {
-    throw new Error("GitHub returned an unreadable dependency snapshot confirmation.");
+  if (!commit || !matches(managedCommit(update, commit)) || previous && commit.author.email !== previous.author.email) {
+    throw new Error("GitHub did not confirm the expected update commit and bot.");
   }
-  if (!isId(result?.id) || result.result !== "SUCCESS") {
-    throw new Error("GitHub did not confirm a successful dependency snapshot.");
+  if (previous && matches(previous)) return previous.sha;
+  const sha = checkedSha(commit.sha);
+  await requireCurrentBase(update);
+  const ref = "refs/heads/" + update.branch;
+  const result = await nativeRequest(update, previous ? "git/" + ref : "git/refs", {
+    method: previous ? "PATCH" : "POST",
+    body: previous ? { sha, force: false } : { ref, sha },
+    allow: CONFLICT
+  });
+  if (result?.ref === ref && result.object?.sha === sha) return sha;
+  const winner = await managedHead(update);
+  if (winner && winner.author.email === commit.author.email && matches(winner)) return winner.sha;
+  throw new Error("The update branch could not be advanced safely. Check for concurrent changes.");
+}
+function marker(update) {
+  return `<!-- ${update.branch} -->`;
+}
+function verifyPull(update, pull, head) {
+  if (!isId(pull?.number) || pull.state !== "open" || pull.head?.ref !== update.branch || pull.head.sha !== head || pull.head.repo?.full_name !== update.repository || pull.base?.ref !== update.base || pull.base.sha !== update.sha || pull.base.repo?.full_name !== update.repository || !pull.body?.startsWith(marker(update))) {
+    throw new Error("GitHub returned an unrelated or stale pull request.");
   }
-  return result.id;
+  return pull.number;
+}
+async function findPull(update, head) {
+  const owner = update.repository.split("/")[0];
+  const query = new URLSearchParams({
+    state: "open",
+    base: update.base,
+    head: owner + ":" + update.branch,
+    per_page: "2"
+  });
+  const pulls = await nativeRequest(update, `pulls?${query}`);
+  if (!Array.isArray(pulls) || pulls.length > 1) throw new Error("Ambiguous native pull request lookup.");
+  if (pulls.length) return verifyPull(update, pulls[0], head);
+}
+function description(update, proposal) {
+  const text2 = proposal.lockfile + "\n\n" + proposal.summary;
+  const details = text2.replace(/\r\n?/g, "\n").replace(/^/gm, "    ");
+  const body = `${marker(update)}
+## Swift package update
+
+${details}
+
+Xcode validation passed on base ${update.sha}.`;
+  if (body.length > 6e4) throw new Error("The update summary is too large for a pull request.");
+  return body;
+}
+async function publishNative(context2, proposal) {
+  if (!proposal.files.length) return;
+  const id = (0, import_node_crypto2.createHash)("sha256").update(proposal.lockfile).digest("hex").slice(0, 16);
+  const branch = "xcode-packages-update/" + id;
+  const base = context2.ref.slice("refs/heads/".length);
+  if (branch === base) throw new Error("The update branch must be separate from the default branch.");
+  const update = { ...context2, branch, base, message: TITLE + "\n\n" + branch };
+  const body = description(update, proposal);
+  await requireCurrentBase(update);
+  const previous = await managedHead(update);
+  let number = previous && await findPull(update, previous.sha);
+  const result = await nativeRequest(update, "git/trees", {
+    method: "POST",
+    body: {
+      base_tree: proposal.baseTree,
+      tree: proposal.files.map(({ path: path15, content }) => ({ path: path15, mode: "100644", type: "blob", content }))
+    }
+  });
+  const tree = checkedSha(result?.sha);
+  if (tree === proposal.baseTree) return;
+  const head = await updateBranch(update, previous, tree);
+  await requireCurrentBase(update);
+  if (await branchTip(update, branch) !== head)
+    throw new Error("The update branch changed before publishing the pull request.");
+  if (!number) {
+    const created = await nativeRequest(update, "pulls", {
+      method: "POST",
+      body: { title: TITLE, body, head: branch, base },
+      allow: CONFLICT
+    });
+    if (created) return verifyPull(update, created, head);
+    number = await findPull(update, head);
+    if (!number) throw new Error("GitHub could not create the native pull request.");
+  }
+  const updated = await nativeRequest(update, `pulls/${number}`, { method: "PATCH", body: { body } });
+  if (!updated || verifyPull(update, updated, head) !== number)
+    throw new Error("GitHub did not confirm the pull request update.");
+  return number;
 }
 
 // src/publish.ts
@@ -22133,7 +22581,7 @@ function setCheckOutputs({ updatesAvailable, checkComplete }) {
   setOutput("updatesAvailable", updatesAvailable);
   setOutput("checkComplete", String(checkComplete));
 }
-function trustedCheck() {
+function trustedContext() {
   const current = context();
   const { repository, ref, sha, runId, attempt } = current;
   if (process.env.GITHUB_SERVER_URL !== "https://github.com" || !["push", "schedule", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME ?? "") || process.env.GITHUB_REF_PROTECTED !== "true" || !repository || !sha || !runId || !attempt || !ref?.startsWith("refs/heads/")) {
@@ -22142,16 +22590,23 @@ function trustedCheck() {
     );
   }
   let event;
-  let result;
   try {
     event = JSON.parse(import_node_fs2.default.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-    result = JSON.parse(getInput("check_result"));
   } catch {
-    throw new Error("Expected the GitHub event and check_result from this run.");
+    throw new Error("Expected the GitHub event from this run.");
   }
   const branch = event?.repository?.default_branch;
   if (typeof branch !== "string" || ref !== `refs/heads/${branch}` || event.repository.full_name !== repository) {
     throw new Error("Publishing requires the default branch of this repository.");
+  }
+  return { repository, sha, ref, runId, attempt };
+}
+function trustedCheck(current) {
+  let result;
+  try {
+    result = JSON.parse(getInput("check_result"));
+  } catch {
+    throw new Error("Expected check_result from this run.");
   }
   if (!Object.entries(current).every(([key, value]) => result?.[key] === value)) {
     throw new Error("check_result does not match this repository, commit, ref and workflow run attempt.");
@@ -22161,7 +22616,7 @@ function trustedCheck() {
   if (typeof checkComplete !== "boolean" || updatesAvailable !== "true" && updatesAvailable !== noMatch) {
     throw new Error("Invalid release check flags in check_result.");
   }
-  return { repository, sha, ref, runId, updatesAvailable, checkComplete };
+  return { updatesAvailable, checkComplete };
 }
 function publishSummary(text2) {
   info(text2);
@@ -22191,36 +22646,59 @@ function dependabotOptions(repository, token) {
 async function publish() {
   const provider = getInput("update_provider");
   const submit = dependencySubmissionRequested();
-  if (provider && provider !== "dependabot")
-    throw new Error("Publishing only supports update_provider set to dependabot.");
+  const native = provider === "native";
+  if (provider && !native && provider !== "dependabot")
+    throw new Error("Publishing supports update_provider set to dependabot or native.");
+  const path15 = getInput("native_proposal_path");
+  const digest2 = getInput("native_proposal_sha256");
+  if (native && (!path15 || !digest2))
+    throw new Error("Native publishing requires native_proposal_path and native_proposal_sha256.");
+  if (!native && (path15 || digest2)) throw new Error("Only native publishing accepts a native proposal.");
+  if (!native && (getInput("update_strategy") || "lockfile") !== "lockfile") {
+    throw new Error("Only native publishing accepts an update_strategy for requirements.");
+  }
   if (!provider && !submit) throw new Error("Publishing requires update_provider or dependency_submission.");
-  const { repository, sha, ref, runId, updatesAvailable, checkComplete } = trustedCheck();
-  setCheckOutputs({ updatesAvailable, checkComplete });
-  if (!checkComplete) warning("The release check was incomplete. Some packages could not be checked.");
+  const current = trustedContext();
+  const { repository } = current;
+  const check = !native || submit ? trustedCheck(current) : void 0;
+  if (check) {
+    setCheckOutputs(check);
+    if (!check.checkComplete) warning("The release check was incomplete. Some packages could not be checked.");
+  }
   const token = getInput("github_token");
-  const update = provider && updatesAvailable === "true" ? dependabotOptions(repository, token) : void 0;
-  if (submit || update) {
+  const update = provider === "dependabot" && check?.updatesAvailable === "true" ? dependabotOptions(repository, token) : void 0;
+  if (submit || update || native) {
     if (!token) throw new Error("Publishing requires github_token with Contents write permission.");
     setSecret(token);
   }
+  const options = { ...current, token };
+  if (native) validateCredentials(options);
+  const proposal = native ? await verifyNativeProposal(options) : void 0;
   const summary2 = [];
   if (submit) {
     if (update) validateDependabotOptions(update);
     const id = await submitDependencies({
-      repository,
-      token,
-      sha,
-      ref,
-      runId,
+      ...options,
       project: getInput("project_file"),
       workspace: getInput("workspace_file")
     });
     setOutput("dependency_snapshot_id", String(id));
     summary2.push(`Submitted dependency snapshot ${id}.`);
   }
+  if (proposal) {
+    const number = await publishNative(options, proposal);
+    if (number) {
+      const url = `https://github.com/${repository}/pull/${number}`;
+      setOutput("native_pull_request", String(number));
+      setOutput("native_pull_request_url", url);
+      summary2.push(`Swift package update [#${number}](${url}).`);
+    } else {
+      summary2.push("No changes to publish.");
+    }
+  }
   if (!update) {
-    if (provider) {
-      const reason = checkComplete ? "No newer stable tags found." : "Release availability is unknown.";
+    if (provider === "dependabot") {
+      const reason = check?.checkComplete ? "No newer stable tags found." : "Release availability is unknown.";
       summary2.push(`${reason} Skipped Dependabot.`);
     }
     publishSummary(summary2.join(" "));
@@ -22247,97 +22725,6 @@ async function publish() {
 var import_fs5 = __toESM(require("fs"), 1);
 var import_os4 = __toESM(require("os"), 1);
 var import_path6 = __toESM(require("path"), 1);
-
-// src/requirement-update.ts
-function stablePin(pin) {
-  return stableVersion(pin.state?.version ?? "");
-}
-function assertNoDowngrade(before, after) {
-  for (const [identity, proposed] of after) {
-    const previous = before.get(identity);
-    if (!previous) continue;
-    const current = stablePin(previous);
-    const next = stablePin(proposed);
-    if (current && (!next || proposed.state?.branch || isNewer(current, next)))
-      throw new Error("A stable package would be downgraded or replaced by an unstable pin.");
-  }
-}
-function applyEdits(original, edits) {
-  let cursor = 0;
-  const pieces = [];
-  for (const { span, version: version3 } of edits.sort((a, b) => a.span.start - b.span.start)) {
-    pieces.push(original.slice(cursor, span.start), version3);
-    cursor = span.end;
-  }
-  return pieces.join("") + original.slice(cursor);
-}
-function requirementPlan(strategy, projects, before, ignored) {
-  const scan = scanProjectContents(projects);
-  const { requirements, sources } = classifyHtmlPackages(before, scan);
-  if (!requirements) throw new Error("Incomplete or ambiguous project requirements.");
-  const eligible = /* @__PURE__ */ new Map();
-  const filters = /* @__PURE__ */ new Map();
-  for (const [identity, rules] of requirements) {
-    if (ignored?.has(identity)) continue;
-    const pin = before.get(identity);
-    const plan = planVersion(pin, rules, strategy, true);
-    if (typeof plan === "string") continue;
-    eligible.set(identity, pin);
-    if ("accept" in plan) filters.set(identity, plan);
-  }
-  function edits(after, describe) {
-    assertNoDowngrade(before, after);
-    const resolved = classifyHtmlPackages(after, scan);
-    for (const source of scan.direct) {
-      if (resolved.sources.get(source) !== sources.get(source))
-        throw new Error("A direct dependency is missing, ambiguous or changed identity.");
-    }
-    const targets = /* @__PURE__ */ new Map();
-    for (const [identity, pin] of eligible) {
-      const next = after.get(identity);
-      if (next.kind !== pin.kind) throw new Error("A direct dependency changed source kind.");
-      const candidate = stablePin(next);
-      const filter = filters.get(identity);
-      if (filter) {
-        if (!isNewer(candidate, stablePin(pin))) continue;
-        if (!filter.accept(candidate))
-          throw new Error("Xcode resolved a version outside update_strategy or the explicit range.");
-      } else {
-        planVersion(next, requirements.get(identity), strategy, true);
-      }
-      targets.set(identity, candidate);
-    }
-    const changes = /* @__PURE__ */ new Map();
-    for (const { file, source, requirement: requirement2 } of scan.declarations) {
-      const identity = sources.get(source);
-      const target = targets.get(identity);
-      const rule = requirement2;
-      if (!target || "value" in rule) continue;
-      const span = rule.kind === "exactVersion" ? rule.version : rule.minimum;
-      if (!isNewer(target, declaredVersion(span.value))) continue;
-      const replacements = changes.get(file) ?? [];
-      const version3 = target.join(".");
-      replacements.push({ span, version: version3 });
-      describe?.(identity, span.value, version3);
-      changes.set(file, replacements);
-    }
-    return new Map([...changes].map(([file, changes2]) => [file, applyEdits(projects.get(file), changes2)]));
-  }
-  async function propose(policy) {
-    const { packages } = await checkPackageUpdates(eligible, filters, policy);
-    const proposed = new Map(before);
-    for (const [identity, result] of packages) {
-      if (result.status === "skipped")
-        throw new Error("Cannot select a stable requirement update: " + result.reason);
-      const version3 = result.candidate;
-      if (version3) proposed.set(identity, { ...before.get(identity), version: version3, state: { version: version3 } });
-    }
-    return edits(proposed);
-  }
-  return { edits, propose };
-}
-
-// src/validate.ts
 var MAX_METADATA_BYTES2 = 16 * 1024 * 1024;
 var UNSUPPORTED_PROJECT_REFERENCE = /XCLocalSwiftPackageReference|baseConfigurationReference|wrapper\.pb-project|\.xcconfig\b|"kind"\s*:\s*"local"|file:\/\//i;
 function rejectGitPath(root, file) {
@@ -22356,9 +22743,9 @@ function validateScheme(text2, directory, projects) {
     }
   }
 }
-function copySelection(root, copy, selection, lock) {
-  const { container, scheme } = selection;
-  const { projects, complete, unsupportedReferences } = selection.getProjects();
+function copySelection(root, copy, selection2, lock) {
+  const { container, scheme } = selection2;
+  const { projects, complete, unsupportedReferences } = selection2.getProjects();
   if (!complete || unsupportedReferences || !projects.length) {
     throw new Error("Validation requires a workspace with relative references to projects inside the checkout.");
   }
@@ -22392,10 +22779,10 @@ function copySelection(root, copy, selection, lock) {
     }
   }
   for (const project of projects) copyMetadata(project, "project." + projectFormat(project));
-  write(selection.lockfile, lock);
+  write(selection2.lockfile, lock);
   return {
     args: xcodeArguments(destination(container), scheme),
-    lockfile: destination(selection.lockfile),
+    lockfile: destination(selection2.lockfile),
     metadata,
     projects: definitions,
     destination
@@ -22404,20 +22791,20 @@ function copySelection(root, copy, selection, lock) {
 function parseLockfile(content) {
   return parsePackages(new TextDecoder("utf-8", { fatal: true }).decode(content));
 }
-function isolateSelection(root, selection) {
+function isolateSelection(root, selection2) {
   if (import_os4.default.platform() !== "darwin") throw new Error("Isolated resolution requires macOS and Xcode.");
-  const extension = selection.scheme === void 0 ? ".xcodeproj" : ".xcworkspace";
-  if (import_path6.default.extname(selection.container) !== extension)
+  const extension = selection2.scheme === void 0 ? ".xcodeproj" : ".xcworkspace";
+  if (import_path6.default.extname(selection2.container) !== extension)
     throw new Error(`Validation requires a ${extension} directory.`);
   const temp = import_fs5.default.realpathSync(process.env.RUNNER_TEMP || import_os4.default.tmpdir());
   if (temp === root || isInside(root, temp))
     throw new Error("Validation requires a temporary directory outside the checkout.");
-  rejectGitPath(root, selection.lockfile);
-  const original = readLockfile(root, selection.lockfile);
+  rejectGitPath(root, selection2.lockfile);
+  const original = readLockfile(root, selection2.lockfile);
   const scratch = createScratchDirectory(temp, "xcode-packages-validate");
   try {
     const copy = import_path6.default.join(scratch.directory, "checkout");
-    const files = copySelection(root, copy, selection, original);
+    const files = copySelection(root, copy, selection2, original);
     const before = parseLockfile(original);
     for (const pin of before.values()) {
       if (pin.kind === "localSourceControl" || /^(file:|\/|\.)/i.test(pin.url)) {
@@ -22450,14 +22837,14 @@ async function validateResolution(stage, resolve2, lock) {
     throw new Error("Xcode changed the isolated Package.resolved during validation.");
   }
 }
-async function validateLockfile(root, selection, resolve2) {
-  const stage = isolateSelection(root, selection);
+async function validateLockfile(root, selection2, resolve2) {
+  const stage = isolateSelection(root, selection2);
   try {
     await validateResolution(stage, resolve2, stage.original);
     return stage.before;
   } finally {
     try {
-      assertOriginal(root, selection.lockfile, stage.original);
+      assertOriginal(root, selection2.lockfile, stage.original);
     } finally {
       removeOwnedDirectory(stage.scratch);
     }
@@ -22468,8 +22855,8 @@ function stageProjects(stage, projects) {
     replaceFile(stage.scratch.directory, stage.destination(file), text2, Buffer.from(stage.projects.get(file)));
   }
 }
-async function prepareIsolatedUpdate(root, selection, resolve2, policy, strategy) {
-  const stage = isolateSelection(root, selection);
+async function prepareIsolatedUpdate(root, selection2, resolve2, policy, strategy) {
+  const stage = isolateSelection(root, selection2);
   const { scratch, copy, args, before, original, lockfile, metadata } = stage;
   try {
     let finishResolution2 = function() {
@@ -22484,12 +22871,12 @@ async function prepareIsolatedUpdate(root, selection, resolve2, policy, strategy
             replacement: projects.has(file) ? Buffer.from(projects.get(file)) : bytes
           });
         }
-        changes.set(selection.lockfile, { original, replacement: lock });
+        changes.set(selection2.lockfile, { original, replacement: lock });
         applyRequirementChanges(root, scratch.root, changes);
       } else {
         assertUnchanged(root, metadata);
-        assertOriginal(root, selection.lockfile, original);
-        if (diff.changeCount) replaceFile(root, selection.lockfile, lock, original);
+        assertOriginal(root, selection2.lockfile, original);
+        if (diff.changeCount) replaceFile(root, selection2.lockfile, lock, original);
       }
     };
     var finishResolution = finishResolution2;
@@ -22589,9 +22976,7 @@ function summaryVersion(pin) {
   const version3 = markdownField((pin.after ?? pin.before).version);
   if (pin.status !== "updated") return version3;
   const transition = `${markdownField(pin.before.version)} \u2192 ${version3}`;
-  if (pin.before.version !== pin.after.version) return transition;
-  const fields = pin.reasons.map((field) => field === "kind" ? "source kind" : field);
-  return `${transition} (${fields.join(" and ")} changed)`;
+  return transition + pinChangeNote(pin);
 }
 function* changeLines(diff, requirements) {
   for (const [identity, from, to] of requirements) {
@@ -22613,8 +22998,8 @@ function* checkLines(check, pins) {
     }
   }
   if (check.preview?.entries) {
-    for (const [identity, description] of check.preview.entries) {
-      yield `- preview: ${markdownField(identity)} pinned at ${markdownField(pins.get(identity).version)} \u2014 ${markdownField(description)}`;
+    for (const [identity, description2] of check.preview.entries) {
+      yield `- preview: ${markdownField(identity)} pinned at ${markdownField(pins.get(identity).version)} \u2014 ${markdownField(description2)}`;
     }
   }
   for (const [identity, result] of check.packages) {
@@ -22714,9 +23099,17 @@ async function resolvePackages(args, scratchDirectory, validationRoot, strict = 
     stderr.finish();
   }
 }
-async function prepareUpdate(root, selection, policy, strategy) {
-  if (policy || strategy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy, strategy);
-  const { lockfile, args } = selection;
+async function prepareUpdate(root, selection2, policy, strategy, proposal) {
+  if (policy || strategy || proposal) {
+    const update2 = await prepareIsolatedUpdate(root, selection2, resolvePackages, policy, strategy);
+    if (proposal) {
+      const artifact = nativeArtifact(root, update2, context());
+      publishReport(proposal, "native_proposal_path", artifact.content);
+      setOutput("native_proposal_sha256", artifact.sha256);
+    }
+    return update2;
+  }
+  const { lockfile, args } = selection2;
   const update = prepareLockfile(
     root,
     lockfile,
@@ -22729,8 +23122,10 @@ async function prepareUpdate(root, selection, policy, strategy) {
 }
 async function run() {
   const mode = getInput("mode") || "update";
-  const strategy = previewStrategy(mode, getInput("update_strategy"));
   if (mode === "publish") return publish();
+  const strategy = previewStrategy(mode, getInput("update_strategy"));
+  if (getInput("native_proposal_sha256") || getInput("native_proposal_path") && mode !== "update")
+    throw new Error("Export a native proposal in update mode and pass its digest only in publish mode.");
   if (getInput("github_token") || getInput("update_provider") || getInput("check_result") || dependencySubmissionRequested()) {
     throw new Error(
       "github_token, update_provider, check_result and dependency_submission are only allowed in publish mode."
@@ -22753,16 +23148,17 @@ async function run() {
   if (scheme && !workspaceInput)
     warning("scheme input is ignored when project_file is used without workspace_file.");
   const root = import_fs6.default.realpathSync(process.cwd());
-  const selection = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : void 0);
-  const { lockfile: packageResolved, getProjects } = selection;
+  const selection2 = selectXcodeContainer(root, projectInput || workspaceInput, workspaceInput ? scheme : void 0);
+  const { lockfile: packageResolved, getProjects } = selection2;
   const runnerTemp = process.env.RUNNER_TEMP;
   const html = reportOutput(getInput("html_report_path"), root, runnerTemp);
   const sbom = reportOutput(getInput("sbom_path"), root, runnerTemp);
-  if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
+  const proposal = reportOutput(getInput("native_proposal_path"), root, runnerTemp);
+  if (html || sbom || proposal) validateDistinctOutputs([html, sbom, proposal], packageResolved);
   const devPackages = packageIdentities(getInput("development_packages"));
   const policy = mode === "update" || mode === "check" ? readUpdatePolicy() : void 0;
-  const update = mode === "update" ? await prepareUpdate(root, selection, policy, strategy) : void 0;
-  const after = update?.after ?? (mode === "validate" ? await validateLockfile(root, selection, resolvePackages) : getPackagesWithInfo(safePath(root, packageResolved, "file")));
+  const update = mode === "update" ? await prepareUpdate(root, selection2, policy, strategy, proposal) : void 0;
+  const after = update?.after ?? (mode === "validate" ? await validateLockfile(root, selection2, resolvePackages) : getPackagesWithInfo(safePath(root, packageResolved, "file")));
   const diff = update?.diff;
   const scan = html || mode === "check" && strategy ? classifyHtmlPackages(after, scanSelectedProjects(root, getProjects()), devPackages) : void 0;
   const check = mode === "check" ? await checkReleases(after, strategy, scan?.requirements, policy) : void 0;
