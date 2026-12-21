@@ -7,6 +7,7 @@ import { prepareLockfile } from './lockfile-recovery.js';
 import {
     comparePackages,
     getPackagesWithInfo,
+    pinChangeNote,
     type ComparedPin,
     type CompareResult,
     type PackageInfo
@@ -19,7 +20,8 @@ import { generateHtmlReport } from './report-html.js';
 import { generateSbom } from './report-sbom.js';
 import { hasControlCharacters, isInside, safePath, statIfPresent, replaceFile } from './safe-files.js';
 import { existingOwnedDirectory } from './temp-dir.js';
-import { checkResult, dependencySubmissionRequested, publish, setCheckOutputs } from './publish.js';
+import { nativeArtifact } from './native-proposal.js';
+import { checkResult, context, dependencySubmissionRequested, publish, setCheckOutputs } from './publish.js';
 import { packageIdentities, readUpdatePolicy, type UpdatePolicy } from './update-policy.js';
 import { type Selection, prepareIsolatedUpdate, validateLockfile } from './validate.js';
 
@@ -98,9 +100,7 @@ function summaryVersion(pin: ComparedPin): string {
     const version = markdownField((pin.after ?? pin.before).version);
     if (pin.status !== 'updated') return version;
     const transition = `${markdownField(pin.before.version)} → ${version}`;
-    if (pin.before.version !== pin.after.version) return transition;
-    const fields = pin.reasons.map((field) => (field === 'kind' ? 'source kind' : field));
-    return `${transition} (${fields.join(' and ')} changed)`;
+    return transition + pinChangeNote(pin);
 }
 
 function* changeLines(diff: CompareResult, requirements: [string, string, string][]): Iterable<string> {
@@ -242,8 +242,22 @@ async function resolvePackages(
     }
 }
 
-async function prepareUpdate(root: string, selection: Selection, policy?: UpdatePolicy, strategy?: Strategy) {
-    if (policy || strategy) return prepareIsolatedUpdate(root, selection, resolvePackages, policy, strategy);
+async function prepareUpdate(
+    root: string,
+    selection: Selection,
+    policy?: UpdatePolicy,
+    strategy?: Strategy,
+    proposal?: ReportOutput
+) {
+    if (policy || strategy || proposal) {
+        const update = await prepareIsolatedUpdate(root, selection, resolvePackages, policy, strategy);
+        if (proposal) {
+            const artifact = nativeArtifact(root, update, context());
+            publishReport(proposal, 'native_proposal_path', artifact.content);
+            core.setOutput('native_proposal_sha256', artifact.sha256);
+        }
+        return update;
+    }
     const { lockfile, args } = selection;
     const update = prepareLockfile(
         root,
@@ -258,8 +272,10 @@ async function prepareUpdate(root: string, selection: Selection, policy?: Update
 
 export async function run(): Promise<void> {
     const mode = core.getInput('mode') || 'update';
-    const strategy = previewStrategy(mode, core.getInput('update_strategy'));
     if (mode === 'publish') return publish();
+    const strategy = previewStrategy(mode, core.getInput('update_strategy'));
+    if (core.getInput('native_proposal_sha256') || (core.getInput('native_proposal_path') && mode !== 'update'))
+        throw new Error('Export a native proposal in update mode and pass its digest only in publish mode.');
     if (
         core.getInput('github_token') ||
         core.getInput('update_provider') ||
@@ -295,10 +311,11 @@ export async function run(): Promise<void> {
     const runnerTemp = process.env.RUNNER_TEMP;
     const html = reportOutput(core.getInput('html_report_path'), root, runnerTemp);
     const sbom = reportOutput(core.getInput('sbom_path'), root, runnerTemp);
-    if (html || sbom) validateDistinctOutputs([html, sbom], packageResolved);
+    const proposal = reportOutput(core.getInput('native_proposal_path'), root, runnerTemp);
+    if (html || sbom || proposal) validateDistinctOutputs([html, sbom, proposal], packageResolved);
     const devPackages = packageIdentities(core.getInput('development_packages'));
     const policy = mode === 'update' || mode === 'check' ? readUpdatePolicy() : undefined;
-    const update = mode === 'update' ? await prepareUpdate(root, selection, policy, strategy) : undefined;
+    const update = mode === 'update' ? await prepareUpdate(root, selection, policy, strategy, proposal) : undefined;
     const after =
         update?.after ??
         (mode === 'validate'

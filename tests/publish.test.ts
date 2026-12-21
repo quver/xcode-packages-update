@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { run } from '../src/main.js';
-import { checkResult } from '../src/publish.js';
+import { verifyNativeProposal } from '../src/native-proposal.js';
+import { publishNative } from '../src/native-pull-request.js';
+import { checkResult, publish } from '../src/publish.js';
 import { type DependabotResult, triggerDependabotUpdate } from '../src/dependabot.js';
 
 const { inputs, outputs, warn, secret } = vi.hoisted(() => ({
@@ -21,6 +23,9 @@ vi.mock('../src/dependabot.js', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../src/dependabot.js')>()),
     triggerDependabotUpdate: vi.fn()
 }));
+
+vi.mock('../src/native-proposal.js', () => ({ verifyNativeProposal: vi.fn() }));
+vi.mock('../src/native-pull-request.js', () => ({ publishNative: vi.fn() }));
 
 const repository = 'owner/repo';
 const job: DependabotResult = {
@@ -161,7 +166,10 @@ describe('publishing a release check', () => {
     );
 
     test.each([
+        ['update_provider', 'invalid'],
         ['update_provider', 'native'],
+        ['native_proposal_path', 'proposal'],
+        ['native_proposal_sha256', 'digest'],
         ['update_provider', ''],
         ['github_token', ''],
         ['dependabot_wait_seconds', '601'],
@@ -271,7 +279,10 @@ describe('dependency submission', () => {
     });
 
     test.each([
+        ['update_provider', 'invalid'],
         ['update_provider', 'native'],
+        ['native_proposal_path', 'proposal'],
+        ['native_proposal_sha256', 'digest'],
         ['github_token', ''],
         ['project_file', ''],
         ['dependabot_directory', '../other'],
@@ -312,5 +323,87 @@ describe('dependency submission', () => {
         inputs.set('dependency_submission', 'true');
         await expect(run()).rejects.toThrow('only allowed in publish');
         expect(request).not.toHaveBeenCalled();
+    });
+});
+
+describe('native updates', () => {
+    const proposal = { baseTree: 'b'.repeat(40), lockfile: 'Package.resolved', files: [], summary: '' };
+    beforeEach(() => {
+        inputs.set('update_provider', 'native');
+        inputs.set('native_proposal_path', 'proposal.json');
+        inputs.set('native_proposal_sha256', 'digest');
+        inputs.delete('check_result');
+        vi.mocked(verifyNativeProposal).mockResolvedValue(proposal);
+        vi.mocked(publishNative).mockResolvedValue(17);
+    });
+
+    test('publishes the validated proposal independently of check and Dependabot', async () => {
+        await run();
+        const expected = {
+            repository,
+            token: 'test-secret',
+            sha: 'a'.repeat(40),
+            ref: 'refs/heads/main',
+            runId: '123',
+            attempt: '1'
+        };
+        expect(verifyNativeProposal).toHaveBeenCalledExactlyOnceWith(expected);
+        expect(publishNative).toHaveBeenCalledExactlyOnceWith(expected, proposal);
+        expect(secret).toHaveBeenCalledWith('test-secret');
+        expect(trigger).not.toHaveBeenCalled();
+        expect(outputs.has('updatesAvailable')).toBe(false);
+        expect(Object.fromEntries(outputs)).toMatchObject({
+            native_pull_request: '17',
+            native_pull_request_url: 'https://github.com/owner/repo/pull/17',
+            summary: 'Swift package update [#17](https://github.com/owner/repo/pull/17).'
+        });
+    });
+
+    test('reports an empty diff without a pull request', async () => {
+        vi.mocked(publishNative).mockResolvedValueOnce(undefined);
+        await run();
+        expect(outputs.get('summary')).toBe('No changes to publish.');
+        expect(outputs.has('native_pull_request')).toBe(false);
+    });
+
+    test('rejects inappropriate inputs and untrusted runs before opening proposals', async () => {
+        inputs.set('update_provider', 'dependabot');
+        inputs.delete('native_proposal_path');
+        inputs.delete('native_proposal_sha256');
+        inputs.set('update_strategy', 'patch');
+        await expect(publish()).rejects.toThrow('Only native publishing');
+        inputs.set('update_provider', 'native');
+        inputs.set('native_proposal_path', 'proposal.json');
+        await expect(publish()).rejects.toThrow('native_proposal_sha256');
+        inputs.set('native_proposal_sha256', 'digest');
+        vi.stubEnv('GITHUB_EVENT_NAME', 'pull_request_target');
+        await expect(publish()).rejects.toThrow('default branch');
+        expect(verifyNativeProposal).not.toHaveBeenCalled();
+    });
+
+    test('requires a valid workflow event', async () => {
+        vi.spyOn(fs, 'readFileSync').mockReturnValue('{');
+        await expect(run()).rejects.toThrow('GitHub event');
+        expect(verifyNativeProposal).not.toHaveBeenCalled();
+    });
+
+    test('validates both upstream results before any combined graph and PR writes', async () => {
+        const fetch = vi.fn<typeof globalThis.fetch>();
+        vi.stubGlobal('fetch', fetch);
+        inputs.set('dependency_submission', 'true');
+        inputs.set('project_file', 'MyApp.xcodeproj');
+        await expect(run()).rejects.toThrow('check_result');
+        inputs.set('check_result', checkResult({ updatesAvailable: 'false', checkComplete: true }));
+        vi.mocked(verifyNativeProposal).mockRejectedValueOnce(new Error('Invalid proposal'));
+        await expect(run()).rejects.toThrow('Invalid proposal');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(publishNative).not.toHaveBeenCalled();
+        fetch
+            .mockResolvedValueOnce(Response.json({ version: 3, pins: [] }))
+            .mockResolvedValueOnce(Response.json({ id: 42, result: 'SUCCESS' }, { status: 201 }));
+        await run();
+        expect(outputs.get('dependency_snapshot_id')).toBe('42');
+        expect(outputs.get('native_pull_request')).toBe('17');
+        expect(trigger).not.toHaveBeenCalled();
     });
 });
